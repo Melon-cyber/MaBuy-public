@@ -27,6 +27,8 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 
+from src.infrastructure.execution.binance_trader import real_trading_enabled
+
 LOG = logging.getLogger("mabuy.execution.sor")
 
 
@@ -955,7 +957,10 @@ class BinanceVenueAdapter:
         self.name = "binance"
 
     def is_configured(self) -> bool:
-        return bool(getattr(self.trader, "api_key", None) and getattr(self.trader, "api_secret", None))
+        # Second lock behind the daemon's own check: no real venue while REAL_TRADING_ENABLED is off.
+        return real_trading_enabled() and bool(
+            getattr(self.trader, "api_key", None) and getattr(self.trader, "api_secret", None)
+        )
 
     @staticmethod
     def _normalize_symbol(symbol: str) -> str:

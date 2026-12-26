@@ -69,10 +69,10 @@
           </h1>
           <span class="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            LIVE EXECUTION
+            <span id="account-mode-tag">НЕТ ДАННЫХ</span>
           </span>
         </div>
-        <p class="text-xs text-slate-400 mt-0.5">Renaissance Institutional Quantitative Trading & Planetary LLM (Astra) Autonomous Mesh</p>
+        <p class="text-xs text-slate-400 mt-0.5">Исследовательский торговый стенд. Прибыльность стратегии не доказана.</p>
       </div>
     </div>
 
@@ -81,13 +81,13 @@
       <div class="glass-card px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs border-emerald-500/30">
         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
         <span class="text-slate-400">Live Feed:</span>
-        <span id="live-time-ticker" class="font-mono text-emerald-400 font-bold">12:00:00 UTC</span>
+        <span id="live-time-ticker" class="font-mono text-emerald-400 font-bold">--:--:-- UTC</span>
         <button id="btn-manual-refresh" onclick="refreshSignals()" class="ml-1 px-2 py-0.5 rounded bg-indigo-600/40 hover:bg-indigo-600 text-white font-semibold text-[11px] transition-all">🔄 Refresh</button>
       </div>
       <div class="glass-card px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs">
         <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
-        <span class="text-slate-400">Execution:</span>
-        <span class="font-bold text-emerald-400">Maker-First (0.02%)</span>
+        <span class="text-slate-400">Daemon:</span>
+        <span id="daemon-status" class="font-bold text-slate-300">нет данных</span>
       </div>
       <div class="glass-card px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs">
         <i data-lucide="cpu" class="w-4 h-4 text-indigo-400"></i>
@@ -108,24 +108,24 @@
       </button>
     </div>
     <div class="text-xs text-slate-400 font-mono flex items-center gap-2">
-      <span id="closed-trades-badge" class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">13 Closed Trades</span>
-      <span id="total-signals-badge" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">674 Total Logged</span>
+      <span id="closed-trades-badge" class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">Нет данных</span>
+      <span id="total-signals-badge" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">Нет данных</span>
     </div>
   </div>
 
-  <!-- Key Metric Summary Cards (100% Real-Time Dynamic) -->
+  <!-- Key Metric Summary Cards (filled by JS, a dash means no data) -->
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
     <!-- Card 1: Total Equity -->
     <div class="glass-card p-5 rounded-2xl relative overflow-hidden">
       <div class="flex justify-between items-start">
-        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Total Live Equity</span>
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Equity</span>
         <span class="p-2 rounded-lg bg-indigo-500/10 text-indigo-400"><i data-lucide="wallet" class="w-4 h-4"></i></span>
       </div>
       <div class="mt-3">
-        <div class="text-3xl font-extrabold tracking-tight text-white" id="equity-val">$40.20</div>
+        <div class="text-3xl font-extrabold tracking-tight text-white" id="equity-val">—</div>
         <div class="flex items-center gap-2 mt-1 text-xs">
-          <span class="text-amber-400 font-medium" id="standby-tag">🛡 Standby Gate: $59.00</span>
-          <span class="text-slate-400" id="free-margin-tag">• Free: $40.91</span>
+          <span class="text-amber-400 font-medium" id="standby-tag">Счёт: нет данных</span>
+          <span class="text-slate-400" id="free-margin-tag">• Free: —</span>
         </div>
       </div>
     </div>
@@ -137,10 +137,10 @@
         <span class="p-2 rounded-lg bg-emerald-500/10 text-emerald-400"><i data-lucide="target" class="w-4 h-4"></i></span>
       </div>
       <div class="mt-3">
-        <div class="text-3xl font-extrabold tracking-tight text-emerald-400" id="winrate-val">53.8%</div>
+        <div class="text-3xl font-extrabold tracking-tight text-emerald-400" id="winrate-val">—</div>
         <div class="flex items-center gap-2 mt-1 text-xs">
-          <span class="text-slate-300 font-medium" id="winrate-breakdown">Wins: 7 | Losses: 6</span>
-          <span class="text-emerald-500/80 font-mono" id="winrate-sub">(13 Closed)</span>
+          <span class="text-slate-300 font-medium" id="winrate-breakdown">Wins: — | Losses: —</span>
+          <span class="text-emerald-500/80 font-mono" id="winrate-sub"></span>
         </div>
       </div>
     </div>
@@ -152,9 +152,9 @@
         <span class="p-2 rounded-lg bg-amber-500/10 text-amber-400"><i data-lucide="trending-up" class="w-4 h-4"></i></span>
       </div>
       <div class="mt-3">
-        <div class="text-3xl font-extrabold tracking-tight text-white" id="pf-val">0.91</div>
+        <div class="text-3xl font-extrabold tracking-tight text-white" id="pf-val">—</div>
         <div class="flex items-center gap-2 mt-1 text-xs">
-          <span class="text-slate-300 font-mono text-[11px]" id="pf-breakdown">+$323.85 / -$356.62</span>
+          <span class="text-slate-300 font-mono text-[11px]" id="pf-breakdown">—</span>
           <span class="text-slate-500 text-[10px]" id="pf-sub">(Gross P/L)</span>
         </div>
       </div>
@@ -167,10 +167,10 @@
         <span class="p-2 rounded-lg bg-purple-500/10 text-purple-400"><i data-lucide="bar-chart-2" class="w-4 h-4"></i></span>
       </div>
       <div class="mt-3">
-        <div class="text-3xl font-extrabold tracking-tight text-slate-200" id="pnl-val">-$32.77</div>
+        <div class="text-3xl font-extrabold tracking-tight text-slate-200" id="pnl-val">—</div>
         <div class="flex items-center gap-2 mt-1 text-xs">
-          <span class="text-purple-400 font-medium" id="payoff-val">Payoff R: 0.78x</span>
-          <span class="text-slate-400" id="dd-val">• Drawdown: 0.00%</span>
+          <span class="text-purple-400 font-medium" id="payoff-val">Payoff R: —</span>
+          <span class="text-slate-400" id="dd-val">• Drawdown: —</span>
         </div>
       </div>
     </div>
@@ -186,20 +186,20 @@
           <i data-lucide="activity" class="w-4 h-4 text-indigo-400"></i>
           <span class="text-xs font-bold text-slate-300">Hurst Exponent (H)</span>
         </div>
-        <span id="hurst-regime-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-indigo-500/20 text-indigo-300">DEADBAND</span>
+        <span id="hurst-regime-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-indigo-500/20 text-indigo-300">НЕТ ДАННЫХ</span>
       </div>
-      <div class="text-2xl font-bold font-mono text-white mb-2" id="hurst-val">H = 0.512</div>
+      <div class="text-2xl font-bold font-mono text-white mb-2" id="hurst-val">—</div>
       <!-- Meter bar -->
       <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
-        <div class="bg-amber-400 h-full" style="width: 42%" title="Mean-Reversion H <= 0.42"></div>
-        <div class="bg-slate-600 h-full" style="width: 16%" title="Brownian Noise Deadband [0.42, 0.58]"></div>
-        <div class="bg-emerald-400 h-full" style="width: 42%" title="Trend Mode H >= 0.58"></div>
+        <div class="bg-amber-400 h-full" style="width: 45%" title="Mean-Reversion H < 0.45"></div>
+        <div class="bg-slate-600 h-full" style="width: 10%" title="Noise [0.45, 0.55]"></div>
+        <div class="bg-emerald-400 h-full" style="width: 45%" title="Trend H > 0.55"></div>
       </div>
       <div class="flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
         <span>0.0 (MeanRev)</span>
-        <span class="text-amber-300">0.42</span>
+        <span class="text-amber-300">0.45</span>
         <span class="text-slate-400">Deadband</span>
-        <span class="text-emerald-300">0.58</span>
+        <span class="text-emerald-300">0.55</span>
         <span>1.0 (Trend)</span>
       </div>
     </div>
@@ -211,9 +211,9 @@
           <i data-lucide="percent" class="w-4 h-4 text-emerald-400"></i>
           <span class="text-xs font-bold text-slate-300">8h Funding Rate</span>
         </div>
-        <span id="funding-bias-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-emerald-500/20 text-emerald-300">BALANCED</span>
+        <span id="funding-bias-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-emerald-500/20 text-emerald-300">НЕТ ДАННЫХ</span>
       </div>
-      <div class="text-2xl font-bold font-mono text-emerald-400 mb-2" id="funding-val">+0.0100%</div>
+      <div class="text-2xl font-bold font-mono text-emerald-400 mb-2" id="funding-val">—</div>
       <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
         <div class="bg-rose-500 h-full" style="width: 25%" title="Extreme Shorts Squeeze < -0.05%"></div>
         <div class="bg-emerald-500 h-full" style="width: 50%" title="Balanced Neutral"></div>
@@ -233,9 +233,9 @@
           <i data-lucide="layers" class="w-4 h-4 text-sky-400"></i>
           <span class="text-xs font-bold text-slate-300">Order Flow (OFI)</span>
         </div>
-        <span id="ofi-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-sky-500/20 text-sky-300">NEUTRAL</span>
+        <span id="ofi-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-sky-500/20 text-sky-300">НЕТ ДАННЫХ</span>
       </div>
-      <div class="text-2xl font-bold font-mono text-white mb-2" id="ofi-val">+0.12</div>
+      <div class="text-2xl font-bold font-mono text-white mb-2" id="ofi-val">—</div>
       <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
         <div class="bg-rose-500 h-full" style="width: 45%" title="Sell Wall Pressure"></div>
         <div class="bg-slate-600 h-full" style="width: 10%"></div>
@@ -255,16 +255,16 @@
           <i data-lucide="lock" class="w-4 h-4 text-emerald-400"></i>
           <span class="text-xs font-bold text-slate-300">Circuit Breaker</span>
         </div>
-        <span id="circuit-breaker-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-emerald-500/20 text-emerald-300">ARMED / NORMAL</span>
+        <span id="circuit-breaker-tag" class="px-2 py-0.5 text-xs font-bold rounded bg-emerald-500/20 text-emerald-300">НЕТ ДАННЫХ</span>
       </div>
-      <div class="text-2xl font-bold font-mono text-emerald-400 mb-2" id="circuit-breaker-val">-3.00% Dynamic</div>
+      <div class="text-2xl font-bold font-mono text-emerald-400 mb-2" id="circuit-breaker-val">—</div>
       <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden flex">
         <div class="bg-emerald-400 h-full" style="width: 80%"></div>
         <div class="bg-rose-500 h-full" style="width: 20%"></div>
       </div>
       <div class="flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
-        <span id="circuit-breaker-reason">Rolling 24h PnL risk limits active</span>
-        <span id="circuit-breaker-cooldown" class="text-emerald-400">Cooling: Inactive</span>
+        <span id="circuit-breaker-reason"></span>
+        <span id="circuit-breaker-cooldown" class="text-emerald-400"></span>
       </div>
     </div>
   </div>
@@ -277,15 +277,11 @@
         <div>
           <h2 class="text-base font-bold text-white flex items-center gap-2">
             <i data-lucide="line-chart" class="w-4 h-4 text-indigo-400"></i>
-            Equity Growth & Underwater Drawdown
+            Cumulative Realized PnL
           </h2>
-          <p class="text-xs text-slate-400">Event-driven marked-to-market performance</p>
+          <p class="text-xs text-slate-400">Сумма результатов закрытых сделок из журнала сигналов, $</p>
         </div>
-        <div class="flex gap-2 text-xs">
-          <button class="px-2.5 py-1 rounded bg-indigo-600 text-white font-medium">1D</button>
-          <button class="px-2.5 py-1 rounded bg-slate-800 text-slate-400 hover:text-white font-medium">1W</button>
-          <button class="px-2.5 py-1 rounded bg-slate-800 text-slate-400 hover:text-white font-medium">ALL</button>
-        </div>
+        <span id="equity-chart-empty" class="text-xs text-slate-500">Закрытых сделок пока нет</span>
       </div>
       <div class="h-64 w-full">
         <canvas id="equityChart"></canvas>
@@ -301,50 +297,7 @@
         </h2>
         
         <div class="space-y-3" id="active-positions-container">
-          <!-- BTC -->
-          <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex justify-between items-center">
-            <div>
-              <div class="flex items-center gap-2 font-bold text-sm text-white">
-                <span>BTCUSDT</span>
-                <span class="px-1.5 py-0.5 text-[10px] rounded bg-emerald-500/20 text-emerald-400 font-mono">LONG 3x</span>
-              </div>
-              <div class="text-xs text-slate-400 mt-0.5">Entry: $60,420 • SL: $59,513 (1.5x)</div>
-            </div>
-            <div class="text-right">
-              <div class="text-sm font-bold text-emerald-400 font-mono">+$2.84</div>
-              <div class="text-[10px] text-slate-400">Margin: 20% ($7.90)</div>
-            </div>
-          </div>
-
-          <!-- SOL -->
-          <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex justify-between items-center">
-            <div>
-              <div class="flex items-center gap-2 font-bold text-sm text-white">
-                <span>SOLUSDT</span>
-                <span class="px-1.5 py-0.5 text-[10px] rounded bg-slate-700 text-slate-400 font-mono">STANDBY</span>
-              </div>
-              <div class="text-xs text-slate-400 mt-0.5">Alloc: 20% • Waiting sniper signal</div>
-            </div>
-            <div class="text-right">
-              <div class="text-sm font-bold text-slate-400 font-mono">$0.00</div>
-              <div class="text-[10px] text-slate-500">Margin: $0.00</div>
-            </div>
-          </div>
-
-          <!-- ETH -->
-          <div class="p-3 rounded-xl bg-slate-900/60 border border-rose-900/30 flex justify-between items-center">
-            <div>
-              <div class="flex items-center gap-2 font-bold text-sm text-slate-300">
-                <span>ETHUSDT</span>
-                <span class="px-1.5 py-0.5 text-[10px] rounded bg-rose-500/20 text-rose-400 font-mono">QUARANTINE</span>
-              </div>
-              <div class="text-xs text-rose-400/80 mt-0.5">Astra Pareto constraint (MDD > 12%)</div>
-            </div>
-            <div class="text-right">
-              <div class="text-sm font-bold text-slate-400 font-mono">PAPER ONLY</div>
-              <div class="text-[10px] text-slate-500">Alloc: 0.00%</div>
-            </div>
-          </div>
+          <div class="p-3 text-xs text-slate-500">Нет данных</div>
         </div>
       </div>
 
@@ -355,7 +308,7 @@
           Continuous Volatility Trailing Stop
         </div>
         <div class="text-slate-400 mt-1">
-          Activation: <span class="text-white">+2.0 ATR</span> • Trail Distance: <span class="text-white">1.0 ATR</span> • Monotonic ratchet enabled.
+          Дистанция: <span class="text-white">1.8–2.2 ATR</span>, не ближе <span class="text-white">1.2%</span>. Стоп двигается только в сторону прибыли.
         </div>
       </div>
     </div>
@@ -369,9 +322,9 @@
         <div>
           <h2 class="text-base font-bold text-white flex items-center gap-2">
             <i data-lucide="list-checks" class="w-4 h-4 text-emerald-400"></i>
-            Live Signals & Cryptographic Audit Ledger
+            Signal Log
           </h2>
-          <p class="text-xs text-slate-400">Real-time signals verified with SHA-256 integrity hashing</p>
+          <p class="text-xs text-slate-400">У каждой записи есть SHA-256 времени, пары, направления и уверенности</p>
         </div>
         <button onclick="refreshSignals()" class="px-3 py-1 text-xs rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center gap-1">
           <i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh
@@ -408,34 +361,13 @@
             <i data-lucide="brain-circuit" class="w-4 h-4 text-purple-400"></i>
             Astra Autonomous Researcher
           </h2>
-          <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-purple-500/20 text-purple-300 font-mono">2H CYCLING</span>
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-purple-500/20 text-purple-300 font-mono">LLM NOTES</span>
         </div>
-        <p class="text-xs text-slate-400 mb-4">Latest forensic parameter advisories from `gpt-6-astra` / `gpt-5.6-sol`</p>
+        <p class="text-xs text-slate-400 mb-4">Последние заметки модели. Это мнение LLM, а не проверенный результат.</p>
 
         <div class="space-y-3" id="research-advisories-container">
-          <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs">
-            <div class="flex justify-between items-center font-bold text-purple-300 mb-1">
-              <span>Pareto Frontier Synthesis</span>
-              <span class="text-[10px] text-slate-500">2026-09-11 17:51 UTC</span>
-            </div>
-            <p class="text-slate-300">Enforced BTC Stop 1.5x / TP 4.0x (R=3.09). Quarantined ETH live allocation (0.00) due to 13.99% Max Drawdown.</p>
-            <div class="mt-2 text-[10px] font-mono text-slate-500 truncate">SHA256: 807beb0b5bdf807dfbc8f294fed6afd7bc127ddc157a9c14e80907524a63223d</div>
-          </div>
-
-          <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs">
-            <div class="flex justify-between items-center font-bold text-emerald-300 mb-1">
-              <span>Black Swan Crisis Audit</span>
-              <span class="text-[10px] text-slate-500">2026-09-11 17:48 UTC</span>
-            </div>
-            <p class="text-slate-300">5-Scenario stress test passed. Proven non-ruin margin buffer: 5.2x cushion against -25% sudden gap-downs under 3x leverage.</p>
-            <div class="mt-2 text-[10px] font-mono text-slate-500 truncate">SHA256: f781d4a03c00499e12bf376f9dca18b6e3fcf8198fbb0924976fa8e95bb31548</div>
-          </div>
+          <div class="p-3 text-xs text-slate-500">Заметок нет</div>
         </div>
-      </div>
-
-      <div class="mt-4 pt-3 border-t border-slate-800 text-[11px] text-slate-500 flex justify-between items-center">
-        <span>VPS Timer: <span class="text-emerald-400">mabuy-researcher.timer</span></span>
-        <span>Active 24/7</span>
       </div>
     </div>
   </div>
@@ -443,16 +375,23 @@
   <script>
     lucide.createIcons();
 
+    // The API sends null when a value is unknown. Show a dash, never an example number.
+    const NO_DATA = 'НЕТ ДАННЫХ';
+    const known = v => v !== null && v !== undefined;
+    const fmt = (v, digits = 2) => known(v) ? Number(v).toFixed(digits) : '—';
+    const usd = v => known(v) ? (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2) : '—';
+    const setText = (id, text) => { const el = document.getElementById(id); if (el) el.innerText = text; };
+
     // Chart.js Equity Curve Setup
     const ctx = document.getElementById('equityChart').getContext('2d');
     const equityChart = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', 'Now'],
+        labels: [],
         datasets: [
           {
-            label: 'Total Equity ($)',
-            data: [39.54, 39.54, 39.78, 39.85, 40.05, 40.12, 40.20],
+            label: 'Cumulative realized PnL ($)',
+            data: [],
             borderColor: '#6366f1',
             backgroundColor: 'rgba(99, 102, 241, 0.08)',
             borderWidth: 2,
@@ -493,7 +432,7 @@
       if (!tbody) return;
       tbody.innerHTML = '';
       if (!signals || signals.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-slate-500">No signals recorded yet. Standby scanning active.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-slate-500">Сигналов пока нет</td></tr>';
         return;
       }
       signals.forEach(s => {
@@ -524,27 +463,13 @@
       container.innerHTML = '';
 
       if (!positions || positions.length === 0) {
-        container.innerHTML = `
-          <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex justify-between items-center">
-            <div>
-              <div class="flex items-center gap-2 font-bold text-sm text-white">
-                <span>BTC / SOL / ETH</span>
-                <span class="px-1.5 py-0.5 text-[10px] rounded bg-emerald-500/20 text-emerald-400 font-mono">STANDBY (100% CASH)</span>
-              </div>
-              <div class="text-xs text-slate-400 mt-0.5">Micro-Capital Buffer: $40.20 < $59.00 Threshold</div>
-            </div>
-            <div class="text-right">
-              <div class="text-sm font-bold text-emerald-400 font-mono">$0.00 Risk</div>
-              <div class="text-[10px] text-slate-500">Free: $40.91</div>
-            </div>
-          </div>
-        `;
+        container.innerHTML = '<div class="p-3 text-xs text-slate-500">Открытых позиций нет</div>';
         return;
       }
 
       positions.forEach(p => {
         const isLong = p.side === 'LONG';
-        const pnlColor = p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400';
+        const pnlColor = !known(p.unrealized_pnl) ? 'text-slate-400' : p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400';
         const card = document.createElement('div');
         card.className = 'p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex justify-between items-center';
         card.innerHTML = `
@@ -553,10 +478,10 @@
               <span>${p.symbol}</span>
               <span class="px-1.5 py-0.5 text-[10px] rounded ${isLong ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'} font-mono">${p.side} ${p.leverage}x</span>
             </div>
-            <div class="text-xs text-slate-400 mt-0.5">Entry: $${p.entry_price.toLocaleString()} • Mark: $${p.mark_price.toLocaleString()}</div>
+            <div class="text-xs text-slate-400 mt-0.5">Entry: $${p.entry_price.toLocaleString()} • Mark: ${known(p.mark_price) ? '$' + p.mark_price.toLocaleString() : 'нет данных'}</div>
           </div>
           <div class="text-right">
-            <div class="text-sm font-bold ${pnlColor} font-mono">${p.pnl_str}</div>
+            <div class="text-sm font-bold ${pnlColor} font-mono">${p.pnl_str ?? '—'}</div>
             <div class="text-[10px] text-slate-400">Qty: ${p.contracts}</div>
           </div>
         `;
@@ -567,7 +492,10 @@
     function renderAdvisories(advisories) {
       const container = document.getElementById('research-advisories-container');
       if (!container) return;
-      if (!advisories || advisories.length === 0) return;
+      if (!advisories || advisories.length === 0) {
+        container.innerHTML = '<div class="p-3 text-xs text-slate-500">Заметок нет</div>';
+        return;
+      }
 
       container.innerHTML = '';
       advisories.slice(0, 4).forEach((adv, idx) => {
@@ -617,136 +545,82 @@
     function renderMetricsForMode(data) {
       if (!data) return;
       const isPaper = currentPortfolioMode === 'paper';
-      const stats = isPaper ? (data.paper_stats || {}) : {
-        win_rate_pct: data.win_rate_pct ?? 53.8,
-        profit_factor: data.profit_factor ?? 0.91,
-        wins: data.wins ?? 7,
-        losses: data.losses ?? 6,
-        total_closed: data.total_closed ?? 13,
-        total_logged: data.total_logged ?? 674,
-        gross_profit: data.gross_profit ?? 323.85,
-        gross_loss: data.gross_loss ?? 356.62,
-        net_pnl: data.net_pnl ?? -32.77,
-        payoff_ratio: data.payoff_ratio ?? 0.78
-      };
+      const stats = isPaper ? (data.paper_stats || {}) : data;
 
-      // 1. Win Rate Card
-      const wrVal = document.getElementById('winrate-val');
-      if (wrVal) wrVal.innerText = (stats.win_rate_pct !== undefined ? stats.win_rate_pct.toFixed(1) : '53.8') + '%';
-      
-      const wrBreakdown = document.getElementById('winrate-breakdown');
-      if (wrBreakdown) wrBreakdown.innerText = `Wins: ${stats.wins || 0} | Losses: ${stats.losses || 0}`;
+      setText('winrate-val', known(stats.win_rate_pct) ? fmt(stats.win_rate_pct, 1) + '%' : '—');
+      setText('winrate-breakdown', `Wins: ${stats.wins ?? '—'} | Losses: ${stats.losses ?? '—'}`);
+      setText('winrate-sub', known(stats.total_closed) ? `(${stats.total_closed} closed)` : '');
 
-      const wrSub = document.getElementById('winrate-sub');
-      if (wrSub) wrSub.innerText = `(${stats.total_closed || 0} Closed Trades)`;
+      setText('pf-val', fmt(stats.profit_factor));
+      document.getElementById('pf-val').className = 'text-3xl font-extrabold tracking-tight ' +
+        (!known(stats.profit_factor) ? 'text-white' : stats.profit_factor >= 1.0 ? 'text-emerald-400' : 'text-amber-300');
+      setText('pf-breakdown', known(stats.gross_profit) ? `+${usd(stats.gross_profit)} / -${usd(stats.gross_loss)}` : '—');
 
-      // 2. Profit Factor Card
-      const pfVal = document.getElementById('pf-val');
-      if (pfVal) {
-        const pf = stats.profit_factor !== undefined ? stats.profit_factor : 0.91;
-        pfVal.innerText = pf.toFixed(2);
-        pfVal.className = 'text-3xl font-extrabold tracking-tight ' + (pf >= 1.0 ? 'text-emerald-400' : 'text-amber-300');
-      }
+      const pnl = stats.total_closed ? stats.net_pnl : null;
+      setText('pnl-val', known(pnl) && pnl > 0 ? '+' + usd(pnl) : usd(pnl));
+      document.getElementById('pnl-val').className = 'text-3xl font-extrabold tracking-tight ' +
+        (!known(pnl) ? 'text-slate-200' : pnl >= 0 ? 'text-emerald-400' : 'text-rose-400');
+      setText('payoff-val', `Payoff R: ${known(stats.payoff_ratio) ? fmt(stats.payoff_ratio) + 'x' : '—'}`);
 
-      const pfBreakdown = document.getElementById('pf-breakdown');
-      if (pfBreakdown) {
-        const gp = stats.gross_profit !== undefined ? stats.gross_profit.toFixed(2) : '323.85';
-        const gl = stats.gross_loss !== undefined ? stats.gross_loss.toFixed(2) : '356.62';
-        pfBreakdown.innerText = `+$${gp} / -$${gl}`;
-      }
+      setText('closed-trades-badge', known(stats.total_closed) ? `${stats.total_closed} Closed Trades (${isPaper ? 'Paper' : 'SignalLog'})` : 'Нет данных');
+      setText('total-signals-badge', known(stats.total_logged) ? `${stats.total_logged} Total Logged` : 'Нет данных');
+    }
 
-      // 3. Realized Net PnL Card
-      const pnlVal = document.getElementById('pnl-val');
-      if (pnlVal) {
-        const pnl = stats.net_pnl !== undefined ? stats.net_pnl : -32.77;
-        pnlVal.innerText = (pnl >= 0 ? '+' : '-') + '$' + Math.abs(pnl).toFixed(2);
-        pnlVal.className = 'text-3xl font-extrabold tracking-tight ' + (pnl >= 0 ? 'text-emerald-400' : 'text-rose-400');
-      }
+    const ACCOUNT_LABELS = {
+      PAPER: { badge: 'PAPER (виртуальные деньги)', account: 'Счёт: виртуальный' },
+      BINANCE_REST_LIVE: { badge: 'BINANCE, РЕАЛЬНЫЙ СЧЁТ', account: 'Счёт: Binance' },
+      UNAVAILABLE: { badge: 'BINANCE НЕ ОТВЕЧАЕТ', account: 'Счёт: недоступен' },
+      NO_DATA: { badge: NO_DATA, account: 'Счёт: нет данных' }
+    };
 
-      const payoffVal = document.getElementById('payoff-val');
-      if (payoffVal) {
-        const r = stats.payoff_ratio !== undefined ? stats.payoff_ratio.toFixed(2) : '0.78';
-        payoffVal.innerText = `Payoff R: ${r}x`;
-      }
-
-      // 4. Badges
-      const closedBadge = document.getElementById('closed-trades-badge');
-      if (closedBadge) closedBadge.innerText = `${stats.total_closed || 0} Closed Trades (${isPaper ? 'Paper' : 'SignalLog'})`;
-
-      const totalBadge = document.getElementById('total-signals-badge');
-      if (totalBadge) totalBadge.innerText = `${stats.total_logged || 0} Total Logged`;
+    function renderDaemon(daemon) {
+      const el = document.getElementById('daemon-status');
+      if (!el || !daemon) return;
+      const problem = !daemon.alive ? 'не запущен' : daemon.model_ready === false ? 'нет весов модели' : null;
+      el.innerText = problem ?? 'работает';
+      el.className = 'font-bold ' + (problem ? 'text-amber-300' : 'text-emerald-400');
     }
 
     async function refreshSignals() {
       try {
         const res = await fetch('/api/v1/dashboard/state');
-        if (res.ok) {
+        if (!res.ok) {
+          setText('account-mode-tag', 'API: ОШИБКА ' + res.status);
+        } else {
           const data = await res.json();
           lastDashboardData = data;
 
           // 0. Update Live Ticker
-          const ticker = document.getElementById('live-time-ticker');
-          if (ticker) {
-            ticker.innerText = new Date().toISOString().slice(11, 19) + ' UTC';
-          }
+          setText('live-time-ticker', new Date().toISOString().slice(11, 19) + ' UTC');
+          renderDaemon(data.daemon);
 
           // 1. Render Metrics for Active Mode
           renderMetricsForMode(data);
 
           // 2. Equity & Balances
-          if (data.equity !== undefined) {
-            document.getElementById('equity-val').innerText = '$' + data.equity.toFixed(2);
-          }
-          if (data.free_margin !== undefined) {
-            const freeTag = document.getElementById('free-margin-tag');
-            if (freeTag) freeTag.innerText = '• Free: $' + data.free_margin.toFixed(2);
-          }
-          if (data.drawdown !== undefined) {
-            const ddVal = document.getElementById('dd-val');
-            if (ddVal) ddVal.innerText = '• Drawdown: ' + data.drawdown;
-          }
+          const labels = ACCOUNT_LABELS[data.account_source] || ACCOUNT_LABELS.NO_DATA;
+          setText('account-mode-tag', labels.badge);
+          setText('standby-tag', labels.account);
+          setText('equity-val', usd(data.equity));
+          setText('free-margin-tag', '• Free: ' + usd(data.free_margin));
+          setText('dd-val', '• Drawdown: ' + (data.drawdown ?? '—'));
 
           // 3. Risk Gates
-          if (data.risk_gates) {
-            const g = data.risk_gates;
-            // Hurst
-            if (g.hurst) {
-              document.getElementById('hurst-val').innerText = 'H = ' + g.hurst.value.toFixed(3);
-              const tag = document.getElementById('hurst-regime-tag');
-              if (tag) tag.innerText = g.hurst.regime;
-            }
-            // Funding Rate
-            if (g.funding_rate) {
-              document.getElementById('funding-val').innerText = g.funding_rate.value;
-              const fTag = document.getElementById('funding-bias-tag');
-              if (fTag) fTag.innerText = g.funding_rate.regime;
-            }
-            // OFI
-            if (g.ofi) {
-              document.getElementById('ofi-val').innerText = (g.ofi.value >= 0 ? '+' : '') + g.ofi.value.toFixed(2);
-              const ofiTag = document.getElementById('ofi-tag');
-              if (ofiTag) ofiTag.innerText = g.ofi.bias;
-            }
-            // Circuit Breaker
-            if (g.circuit_breaker) {
-              const cbVal = document.getElementById('circuit-breaker-val');
-              if (cbVal) cbVal.innerText = g.circuit_breaker.dynamic_threshold + ' Dynamic';
-              const cbTag = document.getElementById('circuit-breaker-tag');
-              if (cbTag) cbTag.innerText = g.circuit_breaker.status + ' / NORMAL';
-              const cbReason = document.getElementById('circuit-breaker-reason');
-              if (cbReason) cbReason.innerText = g.circuit_breaker.reason || 'Rolling 24h PnL risk limits active';
-              const cbCooldown = document.getElementById('circuit-breaker-cooldown');
-              if (cbCooldown) {
-                if (g.circuit_breaker.status === 'COOLDOWN') {
-                  cbCooldown.innerText = 'Cooling: ' + Math.ceil(g.circuit_breaker.cooldown_remaining_sec / 60) + 'm left';
-                  cbCooldown.className = 'text-rose-400 font-bold';
-                } else {
-                  cbCooldown.innerText = 'Cooling: Inactive';
-                  cbCooldown.className = 'text-emerald-400';
-                }
-              }
-            }
-          }
+          const g = data.risk_gates || {};
+          setText('hurst-val', known(g.hurst?.value) ? 'H = ' + fmt(g.hurst.value, 3) : '—');
+          setText('hurst-regime-tag', g.hurst?.regime ?? NO_DATA);
+          setText('funding-val', g.funding_rate?.value ?? '—');
+          setText('funding-bias-tag', g.funding_rate?.regime ?? NO_DATA);
+          setText('ofi-val', known(g.ofi?.value) ? (g.ofi.value >= 0 ? '+' : '') + fmt(g.ofi.value) : '—');
+          setText('ofi-tag', g.ofi?.bias ?? NO_DATA);
+
+          const breaker = g.circuit_breaker || {};
+          const cooling = breaker.status === 'COOLDOWN';
+          const breakerKnown = known(breaker.status) && breaker.status !== 'NO_DATA';
+          setText('circuit-breaker-val', breakerKnown ? breaker.status : '—');
+          setText('circuit-breaker-tag', !breakerKnown ? NO_DATA : cooling ? 'ПАУЗА' : 'НОРМА');
+          setText('circuit-breaker-reason', breaker.reason ?? '');
+          setText('circuit-breaker-cooldown', cooling ? 'Осталось ' + Math.ceil(breaker.cooldown_remaining_sec / 60) + ' мин' : '');
 
           // 4. Active Positions
           renderPositions(data.positions);
@@ -762,13 +636,15 @@
           }
 
           // 7. Equity Chart History
-          if (data.equity_history && data.equity_history.labels && data.equity_history.labels.length > 0) {
+          if (data.equity_history) {
+            document.getElementById('equity-chart-empty').hidden = data.equity_history.labels.length > 0;
             equityChart.data.labels = data.equity_history.labels;
             equityChart.data.datasets[0].data = data.equity_history.data;
             equityChart.update('none');
           }
         }
       } catch (err) {
+        setText('account-mode-tag', 'НЕТ СВЯЗИ С API');
         console.log('Telemetry fetch error:', err);
       }
     }

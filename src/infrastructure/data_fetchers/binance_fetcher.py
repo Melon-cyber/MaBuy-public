@@ -81,6 +81,11 @@ class CryptoDataFetcher(BaseDataFetcher):
             return cached_entry[1]
         return {"bids": [], "asks": []}
 
+    # One cache file serves every caller of a symbol and timeframe, so it must hold enough rows for
+    # the most demanding one. Binance returns at most 1000 candles per request.
+    MIN_CACHED_CANDLES = 500
+    MAX_CANDLES_PER_REQUEST = 1000
+
     def _get_cache_path(self, symbol: str, timeframe: str) -> str:
         clean_symbol = SymbolNormalizer.normalize(symbol)
         return os.path.join(self.cache_dir, f"{clean_symbol}_{timeframe}.csv")
@@ -143,7 +148,7 @@ class CryptoDataFetcher(BaseDataFetcher):
             file_age = time.time() - os.path.getmtime(cache_path)
             if file_age < self.max_cache_age_sec:
                 df = self._read_cache(cache_path, limit)
-                if df is not None:
+                if df is not None and len(df) >= min(limit, self.MAX_CANDLES_PER_REQUEST):
                     logger.debug(f"Loaded fresh ({int(file_age)}s old) candles from cache for {clean_symbol}")
                     return df
 
@@ -155,11 +160,12 @@ class CryptoDataFetcher(BaseDataFetcher):
                     file_age = time.time() - os.path.getmtime(cache_path)
                     if file_age < self.max_cache_age_sec:
                         df = self._read_cache(cache_path, limit)
-                        if df is not None:
+                        if df is not None and len(df) >= min(limit, self.MAX_CANDLES_PER_REQUEST):
                             return df
 
                 # Fetch fresh from Binance REST API
-                raw_data = self._fetch_from_network(clean_symbol, timeframe, limit, end_time)
+                request_limit = limit if end_time else max(limit, self.MIN_CACHED_CANDLES)
+                raw_data = self._fetch_from_network(clean_symbol, timeframe, request_limit, end_time)
                 if raw_data:
                     records = []
                     for item in raw_data:
@@ -172,9 +178,10 @@ class CryptoDataFetcher(BaseDataFetcher):
                             "volume": float(item[5]),
                         })
                     df = pd.DataFrame(records)
-                    df.to_csv(cache_path, index=False)
+                    if not end_time:  # a historical slice must not be served later as current data
+                        df.to_csv(cache_path, index=False)
                     logger.debug(f"Fetched fresh {len(df)} live candles from Binance API for {clean_symbol}")
-                    return df
+                    return df.iloc[-limit:].reset_index(drop=True)
         except Exception as lock_err:
             logger.warning(f"Atomic lock/fetch error for {clean_symbol}: {lock_err}")
 

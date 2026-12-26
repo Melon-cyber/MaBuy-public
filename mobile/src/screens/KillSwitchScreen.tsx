@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { mobileClient } from '../api/client';
 import { DashboardData, PositionsResponse } from '../types';
+import { formatUsd } from '../format';
 
 export const KillSwitchScreen: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -46,7 +47,7 @@ export const KillSwitchScreen: React.FC = () => {
     setResultMessage(null);
     try {
       const res = await mobileClient.emergencyKill('ALL');
-      setResultMessage(`✅ SUCCESS: ${res.message} (OpID: ${res.operation_id})`);
+      setResultMessage(`${res.errors.length > 0 ? '❌ NOT EVERYTHING WAS CLOSED' : 'ℹ️'} ${res.message} (OpID: ${res.operation_id})`);
       setConfirmInput('');
       loadData();
     } catch (e: any) {
@@ -57,7 +58,7 @@ export const KillSwitchScreen: React.FC = () => {
   };
 
   const isConfirmed = confirmInput.trim() === 'KILL-MABUY';
-  const openCount = positions?.positions.length || 0;
+  const openCount = positions?.positions.length ?? '—';
 
   return (
     <ScrollView style={styles.container}>
@@ -80,15 +81,15 @@ export const KillSwitchScreen: React.FC = () => {
         </View>
         <View style={styles.impactRow}>
           <Text style={styles.impactLabel}>Open Algo & Limit Orders:</Text>
-          <Text style={styles.impactVal}>ALL CANCELLED</Text>
+          <Text style={styles.impactVal}>TO BE CANCELLED</Text>
         </View>
         <View style={styles.impactRow}>
           <Text style={styles.impactLabel}>Target Portfolio Equity:</Text>
-          <Text style={styles.impactVal}>${dashboard?.equity_usd.toFixed(2) || '40.20'} USDT</Text>
+          <Text style={styles.impactVal}>{formatUsd(dashboard?.equity_usd)}</Text>
         </View>
         <View style={styles.impactRow}>
-          <Text style={styles.impactLabel}>Resulting Strategy State:</Text>
-          <Text style={[styles.impactVal, { color: '#00FF66' }]}>100% FLAT IN CASH</Text>
+          <Text style={styles.impactLabel}>Resulting State:</Text>
+          <Text style={styles.impactVal}>SHOWN AFTER THE SERVER ANSWERS</Text>
         </View>
       </View>
 
@@ -96,8 +97,8 @@ export const KillSwitchScreen: React.FC = () => {
       <View style={styles.warningBox}>
         <Text style={styles.warningTitle}>⚠️ CRITICAL INSTITUTIONAL ACTION</Text>
         <Text style={styles.warningDesc}>
-          Triggering the Kill Switch will immediately dispatch Market orders with `reduceOnly=True` across Binance,
-          Bybit, and OKX to completely flatten exposure and purge all pending Stop-Loss and Take-Profit orders.
+          Triggering the Kill Switch will immediately dispatch Market orders with `reduceOnly=True` on Binance
+          and then cancel the remaining orders. If the server has no Binance keys, nothing is sent. Paper trades are not touched.
         </Text>
       </View>
 

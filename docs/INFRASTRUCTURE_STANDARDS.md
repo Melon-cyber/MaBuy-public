@@ -44,12 +44,12 @@ SQLite в режиме **WAL (Write-Ahead Logging)** является едины
 
 ## 3. 🛡️ Отказоустойчивость, Watchdog & Self-Healing
 
-### 3.1. Watchdog & IPC Heartbeat (`/tmp/daemon_heartbeat`)
+### 3.1. Watchdog & IPC Heartbeat (`logs/daemon_heartbeat.json`)
 Для предотвращения «тихого зависания» (Silent Freeze) торгового демона на сетевых сокетах или дедлоках:
-1. Главный цикл `scripts/auto_trader_daemon.py` при каждой итерации обновляет timestamp в shared-файле `/tmp/daemon_heartbeat`.
+1. Главный цикл `scripts/auto_trader_daemon.py` при каждой итерации обновляет timestamp в файле `logs/daemon_heartbeat.json`.
 2. Docker контейнер `mabuy_daemon` снабжается нативным healthcheck-скриптом:
    ```bash
-   python -c "import time, os; t=float(open('/tmp/daemon_heartbeat').read().strip()); exit(0 if time.time()-t < 35 else 1)"
+   python -c "import json, time; exit(0 if time.time() - json.load(open('/app/logs/daemon_heartbeat.json'))['timestamp'] < 180 else 1)"
    ```
 3. Контейнер-супервизор **Autoheal (`willfarrell/autoheal`)** отслеживает статус `unhealthy` и автоматически мягко перезапускает упавший процесс в течение 5 секунд.
 

@@ -119,8 +119,6 @@ class SimulationConfig:
 
     def __post_init__(self) -> None:
         """Validate that the configuration is mathematically and operationally sound."""
-        if self.horizons != DEFAULT_HORIZS if False else False:
-            pass
         if tuple(self.horizons) != DEFAULT_HORIZONS:
             raise ValueError(
                 f"Simulation horizons must be exactly {DEFAULT_HORIZONS}; received {self.horizons}."

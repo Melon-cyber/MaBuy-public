@@ -4,6 +4,7 @@ Verifies all execution defense gates, partial fill sizing, naked position reconc
 adverse selection guards, and atomic Create-Before-Cancel trailing stops.
 """
 
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 from src.infrastructure.execution.binance_trader import (
@@ -17,6 +18,10 @@ class TestBinanceAutoTraderExecution(unittest.TestCase):
     def setUp(self):
         ACTIVE_STOP_PRICES.clear()
         TRAILING_STATES.clear()
+        # The exchange is always a mock here; the switch is on so that the order code is reached.
+        env = patch.dict(os.environ, {"REAL_TRADING_ENABLED": "true", "REAL_AUTOTRADE_PAUSED": "false"})
+        env.start()
+        self.addCleanup(env.stop)
         self.trader = BinanceAutoTrader(api_key="mock_api_key", api_secret="mock_api_secret")
 
     def test_min_notional_constant_is_five_fifty(self):

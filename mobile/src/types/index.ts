@@ -7,25 +7,25 @@ export interface DashboardData {
   status: string;
   timestamp: string;
   fund_name: string;
-  architecture_tier: string;
-  server_heartbeat_ms: number;
-  balance_usd: number;
-  equity_usd: number;
-  free_margin_usd: number;
+  account_source: 'PAPER' | 'BINANCE_REST_LIVE' | 'UNAVAILABLE' | 'NO_DATA';
+  // null = the server has no value; show a dash, never an example number
+  balance_usd: number | null;
+  equity_usd: number | null;
+  free_margin_usd: number | null;
   pnl: {
-    daily_usd: number;
-    daily_percent: number;
-    unrealized_usd: number;
-    total_realized_usd: number;
-    win_rate_pct: number;
+    daily_usd: number | null;
+    daily_percent: number | null;
+    unrealized_usd: number | null;
+    total_realized_usd: number | null;
+    win_rate_pct: number | null;
     closed_trades_sample: number;
   };
   risk: {
-    margin_ratio: number;
-    risk_level: 'NORMAL' | 'ELEVATED' | 'CRITICAL';
+    margin_ratio: number | null;
+    risk_level: 'NORMAL' | 'ELEVATED' | null;
     active_positions_count: number;
     circuit_breaker: string;
-    liquidation_protection_buffer: string;
+    liquidation_protection_buffer: string | null;
   };
   gateways_summary: {
     online: number;
@@ -38,8 +38,7 @@ export interface DashboardData {
 export interface GateInfo {
   id: string;
   name: string;
-  status: 'ONLINE' | 'ACTIVE' | 'DEGRADED' | 'OFFLINE';
-  latency_ms?: number;
+  status: 'ONLINE' | 'ACTIVE' | 'STANDBY' | 'OFFLINE';
   mode: string;
   details?: string;
 }
@@ -52,13 +51,6 @@ export interface GatewaysResponse {
   gates: GateInfo[];
 }
 
-export interface PositionTrailing {
-  tier: number;
-  label: string;
-  move_pct: number;
-  stop_price: number;
-}
-
 export interface PositionItem {
   position_id: string;
   exchange: string;
@@ -66,13 +58,12 @@ export interface PositionItem {
   side: 'LONG' | 'SHORT';
   size: number;
   entry_price: number;
-  mark_price: number;
-  unrealized_pnl: number;
-  pnl_pct: number;
-  leverage: number;
-  liquidation_price: number;
-  liquidation_distance_pct: number;
-  trailing: PositionTrailing;
+  mark_price: number | null;
+  unrealized_pnl: number | null;
+  pnl_pct: number | null;
+  leverage: number | null;
+  liquidation_price: number | null;
+  liquidation_distance_pct: number | null;
 }
 
 export interface PositionsResponse {
@@ -108,18 +99,17 @@ export interface SignalsResponse {
 export interface RiskMatrixResponse {
   status: string;
   timestamp: string;
-  funding_rates: Record<string, { rate_8h_pct: string; regime: string }>;
-  hurst_regimes: Record<string, { hurst: number; regime: string; min_conf_required: string }>;
+  funding_rates: Record<string, { rate_8h_pct: string | null; regime: string | null }>;
+  hurst_regimes: Record<string, { hurst: number | null; regime: string | null; min_conf_required: string }>;
   cross_asset_correlation: {
-    BTC_ETH: number;
-    BTC_SOL: number;
-    haircut_applied: boolean;
+    BTC_ETH: number | null;
+    BTC_SOL: number | null;
     max_same_direction_limit: number;
   };
   circuit_breaker: {
     status: string;
-    threshold_pct: string;
-    consecutive_loss_penalty: boolean;
+    reason: string | null;
+    cooldown_remaining_sec: number | null;
     cooling_off: boolean;
   };
 }
@@ -132,6 +122,7 @@ export interface EmergencyKillResponse {
   scope: string;
   cancelled_orders_count: number;
   closed_positions_count: number;
+  errors: string[];
   message: string;
 }
 

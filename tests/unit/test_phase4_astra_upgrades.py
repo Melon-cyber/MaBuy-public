@@ -23,6 +23,10 @@ from src.infrastructure.mlops.weekly_retrain_pipeline import WeeklyRetrainingPip
 class TestPhase4AstraUpgrades(unittest.TestCase):
 
     def setUp(self):
+        # The exchange is always a mock here; the switch is on so that the order code is reached.
+        env = patch.dict(os.environ, {"REAL_TRADING_ENABLED": "true", "REAL_AUTOTRADE_PAUSED": "false"})
+        env.start()
+        self.addCleanup(env.stop)
         self.api_key = "test_key"
         self.api_secret = "test_secret"
         self.trader = BinanceAutoTrader(api_key=self.api_key, api_secret=self.api_secret)

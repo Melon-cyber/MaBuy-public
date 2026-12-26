@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { mobileClient } from '../api/client';
 import { DashboardData, GatewaysResponse } from '../types';
+import { formatPercent, formatUsd } from '../format';
 
 export const CockpitScreen: React.FC = () => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -42,8 +43,8 @@ export const CockpitScreen: React.FC = () => {
     // Subscribe to real-time WebSocket stream
     const unsubscribe = mobileClient.subscribeStream((msg) => {
       if (msg.type === 'heartbeat') {
-        setLastWsPing(`${msg.data.server_latency_ms}ms · Online`);
-        if (msg.data.equity_usd && dashboard) {
+        setLastWsPing(msg.data.daemon_alive ? 'Online' : 'Daemon is not running');
+        if (msg.data.equity_usd !== undefined) {
           setDashboard((prev) => (prev ? { ...prev, equity_usd: msg.data.equity_usd } : null));
         }
       }
@@ -72,7 +73,8 @@ export const CockpitScreen: React.FC = () => {
     );
   }
 
-  const pnlColor = (dashboard?.pnl.daily_usd || 0) >= 0 ? '#00FF66' : '#FF3366';
+  const dailyPnl = dashboard?.pnl.daily_usd ?? null;
+  const pnlColor = dailyPnl === null ? '#8A92A6' : dailyPnl >= 0 ? '#00FF66' : '#FF3366';
 
   return (
     <ScrollView
@@ -83,7 +85,7 @@ export const CockpitScreen: React.FC = () => {
       <View style={styles.topHeader}>
         <View>
           <Text style={styles.brandTitle}>MABUY QUANT</Text>
-          <Text style={styles.brandSubtitle}>Citadel / Medallion Standard V5.2</Text>
+          <Text style={styles.brandSubtitle}>{dashboard?.account_source === 'BINANCE_REST_LIVE' ? 'REAL BINANCE ACCOUNT' : 'PAPER ACCOUNT, NOT REAL MONEY'}</Text>
         </View>
         <View style={styles.heartbeatBadge}>
           <View style={styles.pulsingDot} />
@@ -101,15 +103,15 @@ export const CockpitScreen: React.FC = () => {
       <View style={styles.equityCard}>
         <Text style={styles.cardLabel}>TOTAL PORTFOLIO EQUITY</Text>
         <Text style={styles.equityValue}>
-          ${dashboard?.equity_usd.toFixed(2) || '40.20'}
+          {formatUsd(dashboard?.equity_usd)}
           <Text style={styles.currency}> USDT</Text>
         </Text>
         <View style={styles.equitySubRow}>
           <Text style={styles.subLabel}>
-            Balance: <Text style={styles.subVal}>${dashboard?.balance_usd.toFixed(2)}</Text>
+            Balance: <Text style={styles.subVal}>{formatUsd(dashboard?.balance_usd)}</Text>
           </Text>
           <Text style={styles.subLabel}>
-            Free Margin: <Text style={styles.subVal}>${dashboard?.free_margin_usd.toFixed(2)}</Text>
+            Free Margin: <Text style={styles.subVal}>{formatUsd(dashboard?.free_margin_usd)}</Text>
           </Text>
         </View>
       </View>
@@ -119,17 +121,17 @@ export const CockpitScreen: React.FC = () => {
         <View style={styles.metricTile}>
           <Text style={styles.tileLabel}>24H PNL</Text>
           <Text style={[styles.tileValue, { color: pnlColor }]}>
-            {(dashboard?.pnl.daily_usd || 0) >= 0 ? '+' : ''}${dashboard?.pnl.daily_usd.toFixed(2)}
+            {formatUsd(dailyPnl)}
           </Text>
           <Text style={[styles.tileSub, { color: pnlColor }]}>
-            {dashboard?.pnl.daily_percent.toFixed(2)}%
+            {formatPercent(dashboard?.pnl.daily_percent, 2)}
           </Text>
         </View>
 
         <View style={styles.metricTile}>
           <Text style={styles.tileLabel}>WIN RATE</Text>
           <Text style={[styles.tileValue, { color: '#00E5FF' }]}>
-            {dashboard?.pnl.win_rate_pct.toFixed(1)}%
+            {formatPercent(dashboard?.pnl.win_rate_pct, 1)}
           </Text>
           <Text style={styles.tileSub}>
             {dashboard?.pnl.closed_trades_sample} closed trades
@@ -139,39 +141,39 @@ export const CockpitScreen: React.FC = () => {
         <View style={styles.metricTile}>
           <Text style={styles.tileLabel}>UNREALIZED</Text>
           <Text style={[styles.tileValue, { color: '#FFD700' }]}>
-            ${dashboard?.pnl.unrealized_usd.toFixed(2)}
+            {formatUsd(dashboard?.pnl.unrealized_usd)}
           </Text>
-          <Text style={styles.tileSub}>Trailing Active</Text>
+          <Text style={styles.tileSub}>{dashboard?.risk.active_positions_count ?? '—'} open positions</Text>
         </View>
 
         <View style={styles.metricTile}>
           <Text style={styles.tileLabel}>RISK LEVEL</Text>
           <Text style={[styles.tileValue, { color: '#00FF66' }]}>
-            {dashboard?.risk.risk_level}
+            {dashboard?.risk.risk_level ?? '—'}
           </Text>
           <Text style={styles.tileSub}>
-            Buffer {dashboard?.risk.liquidation_protection_buffer}
+            To liquidation: {dashboard?.risk.liquidation_protection_buffer ?? '—'}
           </Text>
         </View>
       </View>
 
-      {/* 7/7 Institutional Defense Gates Section */}
+      {/* Institutional Defense Gates Section */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>INSTITUTIONAL DEFENSE GATES</Text>
           <View style={styles.gateCountBadge}>
-            <Text style={styles.gateCountText}>7 / 7 ACTIVE</Text>
+            <Text style={styles.gateCountText}>{gateways ? `${gateways.total_active} / ${gateways.total_configured} ACTIVE` : 'NO DATA'}</Text>
           </View>
         </View>
 
         {gateways?.gates.map((g) => (
           <View key={g.id} style={styles.gateRow}>
             <View style={styles.gateLeft}>
-              <View style={styles.gateStatusDot} />
+              <View style={[styles.gateStatusDot, g.status !== 'ACTIVE' && g.status !== 'ONLINE' && { backgroundColor: '#FFAA00' }]} />
               <View>
                 <Text style={styles.gateName}>{g.name}</Text>
                 <Text style={styles.gateDetails}>
-                  {g.details || `${g.mode} · Latency ${g.latency_ms}ms`}
+                  {g.details || g.mode}
                 </Text>
               </View>
             </View>

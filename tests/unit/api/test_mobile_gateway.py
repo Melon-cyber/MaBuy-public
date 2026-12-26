@@ -1,14 +1,21 @@
 import os
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 from src.presentation.api.main import app
-from src.presentation.api.mobile_gateway import DEFAULT_MOBILE_TOKEN
+
+TEST_TOKEN = "unit-test-token"
 
 class TestMobileGateway(unittest.TestCase):
 
     def setUp(self):
+        env = patch.dict(os.environ, {"MABUY_MOBILE_AUTH_TOKEN": TEST_TOKEN})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("BINANCE_API_KEY", "BINANCE_API_SECRET", "BINANCE_SECRET_KEY"):
+            os.environ.pop(name, None)
         self.client = TestClient(app)
-        self.token = DEFAULT_MOBILE_TOKEN
+        self.token = TEST_TOKEN
         self.auth_headers = {"Authorization": f"Bearer {self.token}"}
 
     def test_unauthorized_dashboard_access(self):
@@ -23,6 +30,15 @@ class TestMobileGateway(unittest.TestCase):
             headers={"Authorization": "Bearer wrong-token-xyz"}
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_api_is_closed_without_a_configured_token(self):
+        """No token, or one published in the repository, means the mobile API is off."""
+        for value in ("", "mabuy-dev-token", "generate_a_random_32_character_hex_secret_here"):
+            with self.subTest(token=value), patch.dict(os.environ, {"MABUY_MOBILE_AUTH_TOKEN": value}):
+                response = self.client.get(
+                    "/api/v1/mobile/dashboard", headers={"Authorization": f"Bearer {value}"}
+                )
+                self.assertEqual(response.status_code, 503)
 
     def test_authorized_dashboard(self):
         """Authorized dashboard returns complete Cockpit summary."""
@@ -48,8 +64,9 @@ class TestMobileGateway(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(data["total_active"], 7)
         self.assertEqual(len(data["gates"]), 7)
+        active = sum(g["status"] in ("ACTIVE", "ONLINE") for g in data["gates"])
+        self.assertEqual(data["total_active"], active)
 
     def test_authorized_positions(self):
         """Returns live positions list."""

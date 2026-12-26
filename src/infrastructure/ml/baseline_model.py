@@ -5,7 +5,6 @@ import pandas as pd
 import joblib
 import os
 from typing import Dict, Any, Tuple, List, Optional
-from sklearn.ensemble import HistGradientBoostingRegressor
 
 from src.application.interfaces.ml_engine import MLEngineInterface
 from src.domain.entities.prediction import PredictionRequest, PredictionResult
@@ -15,6 +14,10 @@ from src.infrastructure.data_fetchers.binance_fetcher import CryptoDataFetcher
 from src.infrastructure.ml.prediction_cache import PredictionCacheService
 
 logger = logging.getLogger(__name__)
+
+
+class ModelWeightsMissingError(RuntimeError):
+    """The trained weights are not in models/ (they are stored outside git)."""
 
 
 class BaselineGBDTModelEngine(MLEngineInterface):
@@ -43,11 +46,9 @@ class BaselineGBDTModelEngine(MLEngineInterface):
             self.model = joblib.load(model_path)
             logger.info("Loaded GBDT Baseline Sub-Model for V4 Ensemble Engine from disk.")
         else:
-            logger.warning("No gbdt_model.pkl found! Fitting dummy model (V1 fallback).")
-            self.model = HistGradientBoostingRegressor(max_iter=100, random_state=42)
-            X_dummy = np.random.randn(500, 6)
-            y_dummy = np.random.randn(500)
-            self.model.fit(X_dummy, y_dummy)
+            # No substitute model: one fitted on random numbers would look like a real signal.
+            logger.error(f"{model_path} not found. Predictions are unavailable until the trained weights are added.")
+            self.model = None
 
     def _extract_real_market_features(self, symbol: str, timeframe: str) -> tuple[float, np.ndarray]:
         from ta import add_all_ta_features
@@ -60,7 +61,7 @@ class BaselineGBDTModelEngine(MLEngineInterface):
 
         # Fetch 150 candles to warm up slow TA indicators (Rule of 3 Whales: Zero Stubs)
         try:
-            df = self.data_fetcher.fetch_ohlcv(normalized, timeframe=tf_clean, limit=150)
+            df = self.data_fetcher.fetch_ohlcv(normalized, timeframe=tf_clean, limit=150, require_fresh=True)
             if df is None or len(df) == 0:
                 raise ValueError("Empty dataframe returned by Binance fetcher")
         except Exception as fetch_err:
@@ -172,7 +173,7 @@ class BaselineGBDTModelEngine(MLEngineInterface):
         tf_clean = timeframe.lower() if timeframe.lower() in self.VALID_TIMEFRAMES else "1h"
 
         try:
-            df = self.data_fetcher.fetch_ohlcv(normalized, timeframe=tf_clean, limit=150)
+            df = self.data_fetcher.fetch_ohlcv(normalized, timeframe=tf_clean, limit=150, require_fresh=True)
             if df is None or len(df) == 0:
                 raise ValueError("Empty dataframe returned by fetcher")
         except Exception as fetch_err:
@@ -188,10 +189,7 @@ class BaselineGBDTModelEngine(MLEngineInterface):
         current_price = float(df["close"].values[-1])
 
         df['log_return'] = np.log(df['close'] / df['close'].shift(1))
-        try:
-            df = add_all_ta_features(df, open="open", high="high", low="low", close="close", volume="volume", fillna=True)
-        except Exception:
-            df = df.fillna(0.0)
+        df = df.fillna(0.0)
 
         # 1-Bar Momentum Bug Fixed: r_lag1 is current candle
         close = df["close"]
@@ -282,6 +280,11 @@ class BaselineGBDTModelEngine(MLEngineInterface):
         if cached_result is not None:
             logger.info(f"Served cached prediction for {symbol} ({timeframe}) - Tier: {limits.tier.value} ({lang})")
             return cached_result
+
+        if self.model is None or not self.feature_cols:
+            raise ModelWeightsMissingError(
+                "Trained weights are missing: put gbdt_model.pkl and feature_names.pkl into models/."
+            )
 
         # Multi-timeframe horizon return scaling:
         # 1h: factor = 1.0 (base 1-hour candle return)

@@ -8,13 +8,14 @@ Orchestrates:
   5. Hurst Exponent Dynamic Regime Detector (Trend H>0.55 vs Mean-Reverting H<0.45)
   6. Cross-Asset Correlation Guard (Beta concentration filter & Risk Parity haircut)
   7. Active Trade Escort & Early Reversal Exit Guard (70% ML or |OFI| >= 0.30)
-  8. 75.0% High-Conviction Sniper Entry Gate
+  8. 78.0% Minimum Confidence Entry Gate
 """
 
 import os
 import sys
 import math
 import time
+import uuid
 import datetime
 
 import logging
@@ -25,6 +26,8 @@ from logging.handlers import RotatingFileHandler
 from typing import Optional, Dict, Any, Tuple, List
 import threading
 import signal
+
+import numpy as np
 
 SHUTDOWN_EVENT = threading.Event()
 
@@ -262,15 +265,14 @@ def check_statistical_milestones(db_path: str = DB_PATH):
             wr = (wins / count) * 100.0 if count > 0 else 0.0
             pf = (gross_p / gross_l) if gross_l > 0 else (99.0 if gross_p > 0 else 0.0)
             msg = (
-                f"🔔 <b>[МАЯК ASTRA: НАКОПЛЕНА ВЫБОРКА В {count} СДЕЛОК!]</b>\n\n"
+                f"🔔 <b>[НАКОПЛЕНО {count} ЗАКРЫТЫХ СДЕЛОК]</b>\n\n"
                 f"📊 <b>Статистический срез MaBuy V5.2:</b>\n"
                 f"• Закрытых сделок: <b>{count}</b>\n"
                 f"• Win Rate: <b>{wr:.1f}%</b>\n"
                 f"• Profit Factor: <b>{pf:.2f}</b>\n"
                 f"• Чистый PnL: <b>${net_pnl:+.2f}</b>\n\n"
-                f"💡 <b>Рекомендация Astra:</b>\n"
-                f"Выборка достаточна для институционального квантового аудита! "
-                f"Пора активировать ключ API (1000 тенге) и запустить проверку масштабирования капитала."
+                f"⚠️ Это только счётчик. {count} сделок мало, чтобы отличить работающую стратегию от случайности, "
+                f"и это не повод включать реальную торговлю или увеличивать капитал."
             )
             send_telegram_alert(msg)
             logger.info(f"📢 [ASTRA BEACON] Sent Telegram milestone alert for {count} closed trades!")
@@ -283,7 +285,8 @@ from src.domain.entities.tier import SubscriptionTier
 from src.infrastructure.persistence.sqlite_tracker import SQLiteTracker
 from src.infrastructure.persistence.signal_logger import SignalLogger
 from src.infrastructure.execution.paper_trader import PaperTrader
-from src.infrastructure.execution.binance_trader import BinanceAutoTrader, SNIPER_ALLOWED
+from src.infrastructure.execution.binance_trader import BinanceAutoTrader, SNIPER_ALLOWED, real_trading_enabled
+from src.infrastructure.ml.baseline_model import ModelWeightsMissingError
 from src.infrastructure.ml.v4_titan_ensemble import MaBuyV4EnsembleEngine
 
 # 🏛 Renaissance Institutional Services
@@ -453,7 +456,7 @@ portfolio_risk_kernel = PortfolioRiskKernel(
     config=risk_kernel_config,
     calibrator=PlattCalibrator(a=1.20, b=-0.10),
 )
-DAY_START_EQUITY_CACHE = {"date": None, "equity": 40.0}
+DAY_START_EQUITY_CACHE = {"date": None, "mode": None, "equity": 0.0}
 
 # 🛰 Step 5: Astra Controlled Multi-Venue Scaled Execution & Smart Order Router (SOR)
 from decimal import Decimal
@@ -600,8 +603,8 @@ def record_market_telemetry_observation(symbol: str) -> None:
         aggressor_buyer_ratio = getattr(snap, "aggressor_buyer_ratio", None)
 
         try:
-            f_data = funding_service.get_funding_rate(clean_s)
-            funding_rate = float(f_data.funding_rate) if f_data else getattr(snap, "funding_rate", None)
+            f_data = funding_service.fetch_funding_rate(clean_s)
+            funding_rate = float(f_data.funding_rate) if f_data.is_live else getattr(snap, "funding_rate", None)
         except Exception:
             funding_rate = getattr(snap, "funding_rate", None)
 
@@ -653,7 +656,12 @@ class DaemonModelManager:
         self._last_manifest_mtime: float = self._get_manifest_mtime()
         logger.info("Instantiating Global MaBuyV4EnsembleEngine (Resident in Memory)...")
         self.engine = MaBuyV4EnsembleEngine(db_path=self.db_path)
-        logger.info("Global Ensemble Engine successfully cached in RAM.")
+        global MODEL_READY
+        MODEL_READY = self.engine.gbdt_engine.model is not None
+        if not MODEL_READY:
+            logger.critical("🚨 [НЕТ ВЕСОВ МОДЕЛИ] В models/ нет gbdt_model.pkl: прогнозов и новых сделок не будет.")
+        else:
+            logger.info("Global Ensemble Engine successfully cached in RAM.")
 
     def _get_manifest_mtime(self) -> float:
         try:
@@ -675,6 +683,9 @@ class DaemonModelManager:
                 logger.error(f"Error hot-reloading models: {e}", exc_info=True)
 
 
+MODEL_READY = False
+
+
 def update_heartbeat():
     try:
         hb_path = os.path.join(BASE_DIR, "logs", "daemon_heartbeat.json")
@@ -683,7 +694,13 @@ def update_heartbeat():
                 "timestamp": time.time(),
                 "time_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
                 "status": "ALIVE",
-                "symbols": TARGET_SYMBOLS
+                "symbols": TARGET_SYMBOLS,
+                "mode": "LIVE" if real_trading_enabled() else "PAPER",
+                "model_ready": MODEL_READY,
+                "feeds_online": {
+                    venue: any(cex_state.get_quote(venue, s, max_age_s=15.0) for s in TARGET_SYMBOLS)
+                    for venue in ("binance", "bybit", "okx")
+                },
             }, f)
     except Exception as e:
         logger.debug(f"Heartbeat write error: {e}")
@@ -798,7 +815,10 @@ def get_all_active_positions(live_trader: Optional[BinanceAutoTrader], paper_tra
     for s in TARGET_SYMBOLS:
         p_pos = paper_trader.get_active_position(s)
         if p_pos:
-            positions.append(p_pos)
+            # The tracker stores only the margin. Risk gates need the notional.
+            margin = float(p_pos.get("amount_usd", 0.0) or 0.0)
+            leverage = float(paper_trader.DEFAULT_SAFE_LEVERAGE)
+            positions.append({**p_pos, "margin": margin, "leverage": leverage, "notional": margin * leverage})
     return positions
 
 
@@ -811,7 +831,7 @@ def run_scan(model_manager: DaemonModelManager):
     db = SQLiteTracker(db_path=DB_PATH)
     signal_logger = SignalLogger(db_path=DB_PATH)
 
-    real_trading_allowed = os.environ.get("REAL_TRADING_ENABLED", "false").lower() in ("true", "1", "yes")
+    real_trading_allowed = real_trading_enabled()
     real_autotrade_enabled = os.environ.get("REAL_AUTOTRADE_ENABLED", "false").lower() in ("true", "1", "yes")
     is_paused = os.environ.get("REAL_AUTOTRADE_PAUSED", "false").lower() in ("true", "1", "yes")
 
@@ -819,30 +839,37 @@ def run_scan(model_manager: DaemonModelManager):
     api_secret = os.environ.get("BINANCE_API_SECRET") or os.environ.get("BINANCE_SECRET_KEY")
     live_trader: Optional[BinanceAutoTrader] = None
     exchange_session = None
-    account_equity = 40.0
     unrealized_pnl = 0.0
+    paper_trader = PaperTrader(user_id=OWNER_USER_ID, tracker=db, signal_logger=signal_logger)
+    account_equity = float(db.get_virtual_balance(OWNER_USER_ID))
 
     if real_trading_allowed and real_autotrade_enabled and not is_paused and api_key and api_secret:
         try:
             live_trader = BinanceAutoTrader(api_key=api_key, api_secret=api_secret)
             exchange_session = live_trader._create_isolated_session()
             bal = exchange_session.fetch_balance()
-            account_equity = float(bal.get("total", {}).get("USDT", 40.0) or 40.0)
+            account_equity = float(bal["total"]["USDT"])
             unrealized_pnl = float(bal.get("info", {}).get("totalUnrealizedProfit", 0.0) or 0.0)
         except Exception as init_live_err:
-            logger.error(f"Failed to initialize BinanceAutoTrader session: {init_live_err}")
+            logger.error(f"Real balance is not available, scan skipped: {init_live_err}")
+            return
 
     today_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    if DAY_START_EQUITY_CACHE["date"] != today_utc or DAY_START_EQUITY_CACHE["equity"] <= 0:
+    account_mode = "LIVE" if live_trader else "PAPER"
+    if (
+        DAY_START_EQUITY_CACHE["date"] != today_utc
+        or DAY_START_EQUITY_CACHE["mode"] != account_mode
+        or DAY_START_EQUITY_CACHE["equity"] <= 0
+    ):
         DAY_START_EQUITY_CACHE["date"] = today_utc
+        DAY_START_EQUITY_CACHE["mode"] = account_mode
         DAY_START_EQUITY_CACHE["equity"] = account_equity
     day_start_equity = DAY_START_EQUITY_CACHE["equity"]
 
-    paper_trader = PaperTrader(user_id=OWNER_USER_ID, tracker=db, signal_logger=signal_logger)
-
     utc_now = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
+    balance_label = "Баланс Binance" if live_trader else "Виртуальный баланс (paper)"
     logger.info("=" * 70)
-    logger.info(f"🔍 [СКАНЕР РЫНКА MaBuy] {utc_now} UTC | Баланс Binance: ${account_equity:.2f} USDT (PnL: ${unrealized_pnl:+.2f})")
+    logger.info(f"🔍 [СКАНЕР РЫНКА MaBuy] {utc_now} UTC | {balance_label}: ${account_equity:.2f} USDT")
     logger.info("-" * 70)
 
     # =========================================================================
@@ -1017,19 +1044,26 @@ def run_scan(model_manager: DaemonModelManager):
                 if should_exit:
                     logger.warning(f"   • Решение: 🚨 ЭКСТРЕННОЕ ЗАКРЫТИЕ (Структурный разворот тренда: {exit_reason})")
 
+                    closed = False
                     with EXECUTION_LOCK:
                         if live_pos and live_trader:
                             try:
-                                live_trader.close_position_early(symbol, reason=exit_reason)
+                                closed = bool(live_trader.close_position_early(symbol, reason=exit_reason))
                                 time.sleep(0.5)
                             except Exception as close_live_err:
                                 logger.error(f"Error closing live position early on {symbol}: {close_live_err}")
 
                         if paper_pos:
                             try:
-                                paper_trader.close_position_early(symbol, reason=exit_reason)
+                                closed = bool(paper_trader.close_position_early(symbol, reason=exit_reason)) or closed
                             except Exception as close_paper_err:
                                 logger.error(f"Error closing paper position early on {symbol}: {close_paper_err}")
+
+                        active_positions = get_all_active_positions(live_trader, paper_trader)
+                        if not closed:
+                            logger.error(f"   • Решение: позиция {symbol} НЕ закрыта, повторим при следующем скане.")
+                            logger.info("-" * 70)
+                            continue
 
                         # Set strict post-trade cooldown (no instant whipsaw flipping)
                         clean_sym_closed = symbol.upper().replace('/USDT:USDT', '').replace(':USDT', '').replace('/USDT', '').replace('USDT', '').strip()
@@ -1090,7 +1124,7 @@ def run_scan(model_manager: DaemonModelManager):
             # 🏛 GATE 2: FUNDING RATE & LIQUIDATION BIAS ENGINE
             # =================================================================
             fr_res = funding_service.modulate_signal(symbol, direction, raw_confidence, exchange=exchange_session)
-            funding_str = f"{fr_res.funding_rate_pct*100:+.4f}%"
+            funding_str = f"{fr_res.funding_rate_pct:+.4f}%" if fr_res.is_live else "нет данных"
 
             if fr_res.veto:
                 logger.info(f"   • Фильтры: Фандинг {funding_str} [ВЕТО: {fr_res.veto_reason}]")
@@ -1248,13 +1282,17 @@ def run_scan(model_manager: DaemonModelManager):
             # =================================================================
             # 🏛 GATE 4: CROSS-ASSET CORRELATION GUARD & ASTRA BETA FREEZE
             # =================================================================
+            # Upper estimate of the size the risk kernel may approve at this volatility.
+            estimated_notional = (
+                account_equity * risk_kernel_config.max_trade_risk_fraction / max(0.018, min(0.032, 1.8 * atr_est))
+            )
             cg_res = correlation_guard.evaluate_candidate_trade(
                 candidate_symbol=symbol,
                 candidate_direction=direction,
                 candidate_confidence=confidence,
                 active_positions=active_positions,
                 portfolio_equity=account_equity,
-                estimated_trade_notional=21.0
+                estimated_trade_notional=estimated_notional
             )
             if cg_res.veto:
                 logger.info(f"   • Фильтры: Корреляция портфеля [ВЕТО: {cg_res.rejection_reason}]")
@@ -1375,7 +1413,7 @@ def run_scan(model_manager: DaemonModelManager):
                 p_dir = p.get("direction", "").upper()
                 p_entry = float(p.get("entry_price", 0.0) or 0.0)
                 p_amt = float(p.get("amount", 0.0) or p.get("contracts", 0.0) or 0.0)
-                p_notional = float(p.get("notional", 0.0) or (p_amt * p_entry) or 21.0)
+                p_notional = float(p.get("notional", 0.0) or (p_amt * p_entry))
                 p_sign = 1.0 if p_dir in ("BULLISH", "LONG", "BUY") else -1.0
                 p_lev = float(p.get("leverage", 3.0) or 3.0)
                 p_margin = float(p.get("margin", 0.0) or (p_notional / max(1.0, p_lev)))
@@ -1442,7 +1480,7 @@ def run_scan(model_manager: DaemonModelManager):
                 continue
 
             # =================================================================
-            # 🎯 FINAL EXECUTION GATE (>= 75.0% Confidence)
+            # 🎯 FINAL EXECUTION GATE (confidence >= MIN_CONFIDENCE_THRESHOLD)
             # =================================================================
             if is_eth_quarantine:
                 logger.info(f"   • Режим: 🛡 КАРАНТИН АСТРЫ (Торгуется только виртуально, реальный депозит защищен)")
@@ -1452,7 +1490,7 @@ def run_scan(model_manager: DaemonModelManager):
                 # On Binance Futures, minimum lot for BTC is 0.001 BTC (~$77 notional, ~$26 margin at 3x).
                 # On accounts with equity < $100, entering 0.001 BTC consumes >65% of account equity.
                 if live_trader and not is_eth_quarantine and "BTC" in symbol.upper() and account_equity < 100.0:
-                    logger.info(f"   • Фильтры: Все 7 шлюзов пройдены [OK] | Фандинг: {funding_str} | Херст H={h_val:.3f} [{h_regime_label}]")
+                    logger.info(f"   • Фильтры: вето нет | Фандинг: {funding_str} | Херст H={h_val:.3f} [{h_regime_label}]")
                     logger.info(
                         f"   🛑 [MICRO-CAPITAL GATE] BTC реальный ордер отклонен (депозит ${account_equity:.2f} < $100.00). "
                         f"Мин. лот 0.001 BTC требует ~$26 маржи (>65% депозита). Торгуем SOL/ETH с маржой ~$7 до разгона счета >$100."
@@ -1467,7 +1505,7 @@ def run_scan(model_manager: DaemonModelManager):
                     )
                     continue
 
-                logger.info(f"   • Фильтры: Все 7 шлюзов пройдены [OK] | Фандинг: {funding_str} | Херст H={h_val:.3f} [{h_regime_label}]")
+                logger.info(f"   • Фильтры: вето нет | Фандинг: {funding_str} | Херст H={h_val:.3f} [{h_regime_label}]")
                 logger.info(f"   • {risk_result.format_russian_summary(clean_s, side_clean)}")
                 logger.info(
                     f"   • Решение: 🚀 СИГНАЛ ОДОБРЕН! Уверенность {confidence*100:.1f}% >= {MIN_CONFIDENCE_THRESHOLD*100:.1f}% | "
@@ -1590,8 +1628,10 @@ def run_scan(model_manager: DaemonModelManager):
                                 except Exception as ex:
                                     logger.error(f"Live trade execution error for {symbol}: {ex}")
 
+                        active_positions = get_all_active_positions(live_trader, paper_trader)
+
                     if not live_trader or is_eth_quarantine:
-                        paper_trader.execute_trade(
+                        paper_result = paper_trader.execute_trade(
                             symbol=symbol,
                             direction=direction,
                             leverage=int(risk_result.recommended_leverage),
@@ -1603,7 +1643,14 @@ def run_scan(model_manager: DaemonModelManager):
                             approved_notional_usd=risk_result.approved_notional_usd,
                             approved_margin_usd=risk_result.approved_margin_usd,
                         )
-                        logger.info(f"   📝 [ВИРТУАЛЬНАЯ СДЕЛКА ОТКРЫТА] {symbol} {dir_ru} | Тейк-профит: +{h_res.recommended_tp_pct*100:.1f}% | Режим: {h_res.regime.value} [Chandelier {h_res.chandelier_k_sigma}x ATR, Runner={h_res.allow_runner}]")
+                        if not paper_result:
+                            signal_logger.cancel_signal(_signal_id, "PAPER_TRADE_NOT_OPENED")
+                            logger.warning(f"   • Виртуальная сделка {symbol} не открыта, сигнал отменён.")
+                            logger.info("-" * 70)
+                            continue
+                        logger.info(f"   📝 [ВИРТУАЛЬНАЯ СДЕЛКА ОТКРЫТА] {symbol} {dir_ru} | Тейк-профит: +{h_res.recommended_tp_pct*100:.1f}% | Режим: {h_res.regime.value}")
+                        # The next symbol in this scan must see this position in its risk checks.
+                        active_positions = get_all_active_positions(live_trader, paper_trader)
             else:
                 logger.info(f"   • Фильтры: Фандинг {funding_str} [OK] | Херст H={h_val:.3f} [{h_regime_label}]")
                 logger.info(f"   • Решение: ⏸ НЕ ОТКРЫВАЕМ СДЕЛКУ (Уверенность {confidence*100:.1f}% < {MIN_CONFIDENCE_THRESHOLD*100:.1f}% снайперского порога)")
@@ -1614,13 +1661,13 @@ def run_scan(model_manager: DaemonModelManager):
                         confidence=confidence,
                         entry_price=entry_price,
                         status="CANCELLED",
-                        close_reason=f"FILTERED_SUB_75: Conf {confidence*100:.1f}% < 75.0% Sniper Barrier"
+                        close_reason=f"FILTERED_LOW_CONFIDENCE: {confidence*100:.1f}% < {MIN_CONFIDENCE_THRESHOLD*100:.1f}%"
                     )
 
             logger.info("-" * 70)
 
         except Exception as sym_err:
-            logger.error(f"Error predicting {symbol}: {sym_err}")
+            logger.error(f"Scan failed for {symbol}: {sym_err}", exc_info=not isinstance(sym_err, ModelWeightsMissingError))
 
     live_cnt = len(active_positions) if live_trader else 0
     paper_cnt = 0
@@ -1632,8 +1679,44 @@ def run_scan(model_manager: DaemonModelManager):
             paper_cnt = len(paper_open)
         except Exception:
             paper_cnt = 0
-    logger.info(f"🛡 Активные позиции: {len(active_positions)} (Реальных: {live_cnt}, Карантин/Paper: {paper_cnt}) | Порог входа: 75.0% | Институциональные шлюзы: 7/7 АКТИВНЫ (вкл. CECL Bybit/OKX + SOL/BTC StatArb + RiskKernel + SOR)")
+    logger.info(f"🛡 Активные позиции: {len(active_positions)} (Реальных: {live_cnt}, Карантин/Paper: {paper_cnt}) | Порог входа: {MIN_CONFIDENCE_THRESHOLD*100:.1f}% | Режим: {account_mode}")
     logger.info("=" * 70)
+
+
+def log_exit_execution_cost(symbol: str, position_direction: str, exit_price: float, amount: float) -> None:
+    """Compares a paper exit with the live quotes at that moment. Skipped when no fresh quote exists."""
+    closing_side = "SELL" if position_direction.upper() in ("BULLISH", "BUY", "LONG") else "BUY"
+    quotes = {}
+    for venue in ("binance", "bybit", "okx"):
+        quote = cex_state.get_quote(venue, symbol, max_age_s=5.0)
+        quotes[venue] = quote.mid_price if quote and quote.mid_price > 0 else None
+
+    if quotes["binance"]:
+        cost = execution_benchmarker.benchmark_execution(
+            symbol=symbol,
+            side=closing_side,
+            arrival_price=quotes["binance"],
+            fill_price=exit_price,
+            amount=amount,
+        )
+        logger.info(
+            f"📊 [SHORTFALL, PAPER] {symbol} отклонение от котировки: {cost.slippage_bps:+.2f} bps "
+            f"(${cost.slippage_usd:+.4f}) | Комиссия: ${cost.fee_usd:.4f}"
+        )
+
+    if quotes["bybit"] or quotes["okx"]:
+        shadow = execution_benchmarker.evaluate_shadow_sor(
+            symbol=symbol,
+            side=closing_side,
+            amount=amount,
+            binance_fill_price=exit_price,
+            bybit_quote=quotes["bybit"],
+            okx_quote=quotes["okx"],
+        )
+        logger.info(
+            f"🛰 [СРАВНЕНИЕ БИРЖ, PAPER] {symbol} | {shadow.best_counterfactual_venue}: "
+            f"${shadow.gross_savings_usd:+.4f}, с учётом комиссий и перевода ${shadow.net_savings_usd:+.4f} | {shadow.verdict}"
+        )
 
 
 def verify_signal_outcomes():
@@ -1687,44 +1770,9 @@ def verify_signal_outcomes():
 
                 # P1 Block 3: Implementation Shortfall & Shadow SOR Benchmarking
                 try:
-                    entry_p = float(rep.get("entry_price", exit_p) or exit_p)
-                    amt = float(rep.get("amount", 0.0) or 0.0)
-                    is_rec = execution_benchmarker.benchmark_execution(
-                        symbol=sym_clean,
-                        side=direction,
-                        arrival_price=entry_p,
-                        fill_price=exit_p,
-                        amount=amt if amt > 0 else 1.0,
-                        is_maker=False,
-                    )
-                    logger.info(
-                        f"📊 [SHORTFALL BENCHMARK] {sym_clean} IS: {is_rec.implementation_shortfall_bps:.2f} bps | "
-                        f"Проскальзывание: {is_rec.slippage_bps:.2f} bps (${is_rec.slippage_usd:.4f}) | "
-                        f"Комиссия: ${is_rec.fee_usd:.4f}"
-                    )
-
-                    # Shadow Multi-Venue SOR Counterfactual
-                    bybit_obs = cex_state.get_latest_quote(sym_clean, "bybit")
-                    okx_obs = cex_state.get_latest_quote(sym_clean, "okx")
-                    bybit_q = bybit_obs.price if bybit_obs else None
-                    okx_q = okx_obs.price if okx_obs else None
-                    if bybit_q or okx_q:
-                        shadow_cf = execution_benchmarker.evaluate_shadow_sor(
-                            symbol=sym_clean,
-                            side=direction,
-                            amount=amt if amt > 0 else 1.0,
-                            binance_fill_price=exit_p,
-                            bybit_quote=bybit_q,
-                            okx_quote=okx_q,
-                            is_maker=False,
-                        )
-                        logger.info(
-                            f"🛰 [SHADOW SOR COUNTERFACTUAL] {sym_clean} | Лучшая альтернатива: {shadow_cf.best_counterfactual_venue} "
-                            f"(Gross: ${shadow_cf.gross_savings_usd:+.4f}, Net после трансфера $1.00: ${shadow_cf.net_savings_usd:+.4f}) "
-                            f"| Решение: {shadow_cf.verdict}"
-                        )
+                    log_exit_execution_cost(sym_clean, direction, exit_p, float(rep["amount"]))
                 except Exception as bench_err:
-                    logger.debug(f"Execution shortfall benchmark note: {bench_err}")
+                    logger.warning(f"Execution shortfall benchmark failed for {sym_clean}: {bench_err}")
 
                 if pnl_usd < 0:
                     LAST_LOSS_LOCKOUT[sym_clean] = {
@@ -1746,20 +1794,23 @@ def verify_signal_outcomes():
             dvol_obj = deribit_collector.get_dvol("BTC")
             dvol_str = f" | Deribit DVOL (VIX): {dvol_obj.dvol_close:.1f}%" if dvol_obj else ""
             r_stats = research_sleeve.get_stats()
-            r_str = f" | 🔬 Теневой датасет (Track 2): {r_stats.get('total_explorations', 0)} наблюдений (Win Rate: {r_stats.get('win_rate_pct', 0.0):.1f}%)" if r_stats.get("total_explorations", 0) > 0 else ""
+            r_str = f" | 🔬 Теневой датасет (Track 2): {r_stats['total_explorations']} наблюдений" if r_stats["total_explorations"] else ""
+            if r_stats["win_rate_pct"] is not None:
+                r_str += f" (доля в плюсе: {r_stats['win_rate_pct']:.1f}%)"
             logger.info(
-                f"💓 [СИСТЕМА РАБОТАЕТ 24/7] 7/7 институциональных шлюзов активны. Сканирование каждые 60с. | "
+                f"💓 [ДЕМОН РАБОТАЕТ] Сканирование каждые 60с. | "
                 f"💾 Телеметрия: {tel_stats['total_recorded']} записей ({tel_stats['storage_size_mb']:.2f} MB / {market_telemetry_recorder.max_storage_mb:.0f} MB, {tel_stats['format_active']}){dvol_str}{r_str}"
             )
 
         api_key = os.environ.get("BINANCE_API_KEY")
         api_secret = os.environ.get("BINANCE_API_SECRET") or os.environ.get("BINANCE_SECRET_KEY")
-        if api_key and api_secret:
+        # manage_open_positions moves stops and can close positions, so it obeys the master switch too.
+        if real_trading_enabled() and api_key and api_secret:
             try:
                 live_trader = BinanceAutoTrader(api_key=api_key, api_secret=api_secret)
                 live_trader.manage_open_positions(hurst_values=hurst_values, current_atrs=current_atrs)
             except Exception as e:
-                logger.debug(f"Position management check note: {e}")
+                logger.error(f"Real position management failed: {e}", exc_info=True)
 
         # Check if statistical sample milestones (25, 50, 75, 100) are reached
         check_statistical_milestones()
@@ -1782,16 +1833,16 @@ def main():
     global LAST_LOSS_LOCKOUT
     LAST_LOSS_LOCKOUT.update(load_initial_loss_lockouts(DB_PATH))
 
-    # 0. Cryptographic Chained-Hash Audit Ledger Verification (P1 Block 3)
+    # 0. Recompute the per-signal hashes (they are not chained: a deleted row is not detected)
     try:
         startup_logger = SignalLogger(db_path=DB_PATH)
-        chain_valid, block_count, chain_err = startup_logger.verify_chain_integrity()
-        if chain_valid:
-            logger.info(f"🔗 [КРИПТОГРАФИЧЕСКИЙ АУДИТ] Цепочка блоков сигналов верифицирована успешно ({block_count} блоков, хеши целы).")
+        hashes_ok, row_count, hash_problem = startup_logger.verify_signal_hashes()
+        if hashes_ok:
+            logger.info(f"🔗 [ЖУРНАЛ СИГНАЛОВ] Хеши {row_count} записей совпали.")
         else:
-            logger.critical(f"🚨 [AUDIT ALERT] НАРУШЕНИЕ ЦЕЛОСТНОСТИ ЦЕПОЧКИ СИГНАЛОВ: {chain_err}")
-    except Exception as chain_e:
-        logger.warning(f"Chained hash audit check note: {chain_e}")
+            logger.critical(f"🚨 [ЖУРНАЛ СИГНАЛОВ] Запись изменена после создания: {hash_problem}")
+    except Exception as hash_err:
+        logger.warning(f"Signal hash check failed: {hash_err}")
 
     # 1. Check Binance server time synchronization (Astra Error 5)
     api_key = os.environ.get("BINANCE_API_KEY")

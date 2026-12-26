@@ -20,6 +20,51 @@ logger = logging.getLogger(__name__)
 # 🛑 UNBREAKABLE ASSET WHITELIST: Strictly top liquid pairs
 SNIPER_ALLOWED = ["BTC", "ETH", "SOL"]
 
+# Order types that actually cap a loss. Binance marks BOTH stops and take-profits as
+# algoType=CONDITIONAL, so algoType says nothing about protection: only the order type does.
+PROTECTIVE_STOP_TYPES = ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET")
+
+DEFAULT_ATR_NORM = 0.012  # used only when no measured ATR is supplied
+
+
+def real_trading_enabled() -> bool:
+    """True only when REAL_TRADING_ENABLED is explicitly switched on. Unset means off."""
+    return os.environ.get("REAL_TRADING_ENABLED", "false").strip().lower() in ("true", "1", "yes")
+
+
+def _algo_orders_list(raw: Any) -> List[Dict[str, Any]]:
+    """Binance returns open algo orders either as a list or wrapped in {'orders': [...]}."""
+    if isinstance(raw, dict):
+        raw = raw.get("orders", [])
+    return list(raw or [])
+
+
+def is_protective_stop(order: Dict[str, Any], closing_side: Optional[str] = None) -> bool:
+    """
+    True if the order is a stop that protects the position (never a take-profit).
+    With closing_side ("buy"/"sell") an order on the opposite side is rejected as well.
+
+    Recent ccxt versions report type="market" for both STOP_MARKET and TAKE_PROFIT_MARKET,
+    so the raw exchange payload in "info" is checked first.
+    """
+    info = order.get("info")
+    info = info if isinstance(info, dict) else {}
+    raw_type = info.get("orderType") or info.get("type") or order.get("orderType") or order.get("type") or ""
+    order_type = str(raw_type).upper()
+    if order_type not in PROTECTIVE_STOP_TYPES:
+        return False
+    side = str(order.get("side") or "").lower()
+    return not (closing_side and side and side != closing_side.lower())
+
+
+def _hurst_value(raw: Any, default: float = 0.50) -> float:
+    """Accepts a plain number or a HurstAnalysisResult."""
+    value = getattr(raw, "hurst_exponent", raw)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
 
 class BinanceAutoTrader:
     """
@@ -78,7 +123,7 @@ class BinanceAutoTrader:
             return None
 
         # 2. Safety Gate Check from .env
-        is_real_enabled = os.environ.get("REAL_TRADING_ENABLED", "false")  # public build: real orders off unless explicitly enabled.lower() in ("true", "1", "yes")
+        is_real_enabled = real_trading_enabled()
         is_paused = os.environ.get("REAL_AUTOTRADE_PAUSED", "false").lower() in ("true", "1", "yes")
         if not is_real_enabled or is_paused:
             logger.warning("🛑 REAL TRADING PAUSED in .env! Order skipped.")
@@ -305,6 +350,8 @@ class BinanceAutoTrader:
             is_maker = False
             order_id = None
             fill_price = current_price
+            partial_filled_qty = 0.0
+            limit_price = current_price
 
             if can_try_maker:
                 if side == 'buy':
@@ -356,7 +403,6 @@ class BinanceAutoTrader:
 
                         if not is_maker:
                             logger.info(f"⏳ Maker Post-Only order {order_id} not filled within 3.0s. Cancelling...")
-                            partial_filled_qty = 0.0
                             try:
                                 cancel_result = exchange.cancel_order(order_id, market_symbol)
                                 # Check if any quantity was partially filled before cancel
@@ -393,6 +439,7 @@ class BinanceAutoTrader:
             if not is_maker:
                 # Adverse Selection Guard on timeout (Astra Finding 1):
                 # If price ran away by > 0.15% during maker wait, abort instead of market order
+                adverse_drift = False
                 try:
                     fresh_ticker = exchange.fetch_ticker(market_symbol)
                     fresh_price = float(fresh_ticker.get('last') or fresh_ticker.get('close') or 0.0)
@@ -403,7 +450,10 @@ class BinanceAutoTrader:
                                 f"🛑 [ADVERSE SELECTION ABORT] Price drifted adversely (+{drift_pct*100:.2f}% > 0.15%) "
                                 f"during maker timeout on {market_symbol}. Aborting market fallback to protect capital."
                             )
-                            return None
+                            # A partly filled maker order is already a position: keep it and protect it below.
+                            if partial_filled_qty <= 0:
+                                return None
+                            adverse_drift = True
                         current_price = fresh_price
                 except Exception as drift_err:
                     logger.debug(f"Drift check note for {market_symbol}: {drift_err}")
@@ -413,10 +463,13 @@ class BinanceAutoTrader:
                 remaining_amount = amount - partial_filled_qty if partial_filled_qty > 0 else amount
                 if partial_filled_qty > 0:
                     logger.info(f"📐 [PARTIAL ADJUST] Original={amount}, PartialFill={partial_filled_qty}, Remaining={remaining_amount}")
-                if remaining_amount * current_price < 5.0:
+                if partial_filled_qty > 0 and (adverse_drift or remaining_amount * current_price < 5.0):
                     # Remaining amount below Binance minimum — partial fill IS the position
-                    logger.info(f"✅ [PARTIAL FILL ACCEPTED] Partial fill {partial_filled_qty} is the final position (remaining ${remaining_amount * current_price:.2f} < $5 min notional)")
-                    fill_price = float(exchange.fetch_order(order_id, market_symbol).get('average') or limit_price) if partial_filled_qty > 0 else current_price
+                    logger.info(f"✅ [PARTIAL FILL ACCEPTED] Partial fill {partial_filled_qty} is the final position (remaining ${remaining_amount * current_price:.2f} not sent)")
+                    try:
+                        fill_price = float(exchange.fetch_order(order_id, market_symbol).get('average') or limit_price)
+                    except Exception:
+                        fill_price = limit_price
                     amount = partial_filled_qty  # Update amount to reflect actual position size
                 else:
                     mkt_order = exchange.create_market_order(market_symbol, side, remaining_amount)
@@ -472,7 +525,12 @@ class BinanceAutoTrader:
                     )
                     logger.info(f"🛡 ClosePosition Stop-Loss placed at ${sl_price}")
                 except Exception as sl_err_2:
-                    logger.error(f"⚠️ Could not set automatic SL on exchange: {sl_err_2}")
+                    logger.critical(f"🚨 Stop-loss rejected twice for {market_symbol}: {sl_err_2}. Closing the position at market.")
+                    try:
+                        exchange.create_market_order(market_symbol, sl_side, amount, params={'reduceOnly': True})
+                    except Exception as close_err:
+                        logger.critical(f"❌ {market_symbol} is open WITHOUT a stop and could not be closed: {close_err}. Close it by hand.")
+                    return None
 
             # 11. Place Target Take-Profit Order
             try:
@@ -523,11 +581,19 @@ class BinanceAutoTrader:
                 del exchange
             gc.collect()
 
-    def manage_open_positions(self, hurst_values: Optional[Dict[str, float]] = None) -> list:
+    def manage_open_positions(
+        self,
+        hurst_values: Optional[Dict[str, Any]] = None,
+        current_atrs: Optional[Dict[str, float]] = None,
+    ) -> list:
         """Alias for check_and_apply_breakeven with multi-tier trailing stop."""
-        return self.check_and_apply_breakeven(hurst_values=hurst_values)
+        return self.check_and_apply_breakeven(hurst_values=hurst_values, current_atrs=current_atrs)
 
-    def check_and_apply_breakeven(self, hurst_values: Optional[Dict[str, float]] = None) -> list:
+    def check_and_apply_breakeven(
+        self,
+        hurst_values: Optional[Dict[str, Any]] = None,
+        current_atrs: Optional[Dict[str, float]] = None,
+    ) -> list:
         """
         Active Real-Time Position Manager with Multi-Tier Trailing Stop:
         - Tier 1 (+1.0% profit): Move SL to Break-Even (+0.1% buffer).
@@ -535,6 +601,9 @@ class BinanceAutoTrader:
         - Tier 3 (+2.5% profit): Lock in +1.5% guaranteed profit.
         - Tier 4 (+3.2% / +4.2% profit): Dynamic Take-Profit capture or continuous trailing for H > 0.55.
         Strictly prevents duplicate conditional orders using module-level state and Binance Algo API.
+
+        hurst_values: symbol -> Hurst exponent (number or HurstAnalysisResult).
+        current_atrs: symbol -> 14-bar ATR as a fraction of price; DEFAULT_ATR_NORM when missing.
         """
         global ACTIVE_STOP_PRICES
         updates = []
@@ -589,7 +658,7 @@ class BinanceAutoTrader:
                 pair_fapi = f"{clean_sym}USDT"
 
                 # Check Hurst Exponent to allow strong trend winners (H > 0.55) to run toward +4.2%
-                h_val = (hurst_values or {}).get(clean_sym, 0.50)
+                h_val = _hurst_value((hurst_values or {}).get(clean_sym, 0.50))
                 is_strong_trend = (h_val > 0.55)
                 tp_cap_pct = 4.2 if is_strong_trend else 3.2
 
@@ -613,9 +682,9 @@ class BinanceAutoTrader:
                 has_active_stop = False
                 found_stop_px = None
                 try:
-                    raw_algo_orders = exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi})
+                    raw_algo_orders = _algo_orders_list(exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi}))
                     for o in raw_algo_orders:
-                        if o.get("orderType") in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET") or o.get("algoType") == "CONDITIONAL":
+                        if is_protective_stop(o, sl_side):
                             trigger_p = float(o.get("triggerPrice") or o.get("stopPrice") or 0)
                             if trigger_p > 0:
                                 has_active_stop = True
@@ -628,8 +697,8 @@ class BinanceAutoTrader:
                     try:
                         open_reg = exchange.fetch_open_orders(market_sym)
                         for o in open_reg:
-                            if "STOP" in str(o.get("type", "")).upper():
-                                trg = float(o.get("stopPrice") or o.get("price") or 0)
+                            if is_protective_stop(o, sl_side):
+                                trg = float(o.get("stopPrice") or o.get("triggerPrice") or o.get("price") or 0)
                                 if trg > 0:
                                     has_active_stop = True
                                     found_stop_px = trg
@@ -725,7 +794,7 @@ class BinanceAutoTrader:
                     lock_label = "Astra Break-Even Lock (+1.0% Excursion)"
 
                 # 2. Continuous ratchet update based on running extreme and normalized ATR
-                atr_norm_val = 0.012
+                atr_norm_val = float((current_atrs or {}).get(clean_sym) or DEFAULT_ATR_NORM)
                 proposed_sl, should_update_exchange, reason = trailing_engine.update_stop(
                     state=state,
                     mark_price=mark_price,
@@ -753,8 +822,8 @@ class BinanceAutoTrader:
                     try:
                         open_orders = exchange.fetch_open_orders(market_sym)
                         for o in open_orders:
-                            if "STOP" in str(o.get("type", "")).upper():
-                                curr_stop = float(o.get("stopPrice") or o.get("price") or 0)
+                            if is_protective_stop(o, sl_side):
+                                curr_stop = float(o.get("stopPrice") or o.get("triggerPrice") or o.get("price") or 0)
                                 if is_long and curr_stop >= new_sl_price:
                                     need_update = False
                                     ACTIVE_STOP_PRICES[clean_sym] = curr_stop
@@ -765,9 +834,9 @@ class BinanceAutoTrader:
                         logger.debug(f"Open regular orders inspect note for {market_sym}: {open_err}")
 
                     try:
-                        raw_algo_orders = exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi})
+                        raw_algo_orders = _algo_orders_list(exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi}))
                         for o in raw_algo_orders:
-                            if o.get("orderType") in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET") or o.get("algoType") == "CONDITIONAL":
+                            if is_protective_stop(o, sl_side):
                                 curr_stop = float(o.get("triggerPrice") or o.get("stopPrice") or 0)
                                 if is_long and curr_stop >= new_sl_price:
                                     need_update = False
@@ -800,7 +869,7 @@ class BinanceAutoTrader:
                                     try:
                                         open_orders = exchange.fetch_open_orders(market_sym)
                                         for o in open_orders:
-                                            if "STOP" in str(o.get("type", "")).upper():
+                                            if is_protective_stop(o, sl_side):
                                                 try:
                                                     exchange.cancel_order(o["id"], market_sym)
                                                 except Exception:
@@ -808,9 +877,9 @@ class BinanceAutoTrader:
                                     except Exception:
                                         pass
                                     try:
-                                        existing_algos = exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi})
+                                        existing_algos = _algo_orders_list(exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi}))
                                         for ex_o in existing_algos:
-                                            if ex_o.get("orderType") in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET"):
+                                            if is_protective_stop(ex_o, sl_side):
                                                 try:
                                                     exchange.fapiPrivateDeleteAlgoOrder({'symbol': pair_fapi, 'algoId': ex_o['algoId']})
                                                 except Exception:
@@ -834,7 +903,7 @@ class BinanceAutoTrader:
                             try:
                                 open_orders = exchange.fetch_open_orders(market_sym)
                                 for o in open_orders:
-                                    if "STOP" in str(o.get("type", "")).upper() and str(o.get("id")) != new_order_id:
+                                    if is_protective_stop(o, sl_side) and str(o.get("id")) != new_order_id:
                                         try:
                                             exchange.cancel_order(o["id"], market_sym)
                                         except Exception:
@@ -843,9 +912,9 @@ class BinanceAutoTrader:
                                 pass
 
                             try:
-                                existing_algos = exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi})
+                                existing_algos = _algo_orders_list(exchange.fapiPrivateGetOpenAlgoOrders({'symbol': pair_fapi}))
                                 for ex_o in existing_algos:
-                                    if ex_o.get("orderType") in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET") and str(ex_o.get("algoId")) != new_order_id:
+                                    if is_protective_stop(ex_o, sl_side) and str(ex_o.get("algoId")) != new_order_id:
                                         try:
                                             exchange.fapiPrivateDeleteAlgoOrder({'symbol': pair_fapi, 'algoId': ex_o['algoId']})
                                         except Exception:
