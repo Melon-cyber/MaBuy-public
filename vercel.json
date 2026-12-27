@@ -1,10 +1,17 @@
 {
   "version": 2,
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/(index|mainvest|quant_dashboard|counter|scrollytelling)",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/",
-      "destination": "/public/index.html"
+      "destination": "/public/assistant.html"
     },
     {
       "source": "/((?!api/).*)",

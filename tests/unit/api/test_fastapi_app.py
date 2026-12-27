@@ -69,6 +69,19 @@ class TestFastApiApp(unittest.TestCase):
         self.assertIn("MaBuy Safe-Leverage", response.text)
         self.assertIn("Калькулятор риска", response.text)
 
+    def test_assistant_is_the_home_page(self):
+        for path in ("/", "/app", "/mainvest"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Помощник не предсказывает цену", response.text)
+        script = self.client.get("/assistant-core.js")
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("javascript", script.headers["content-type"])
+
+    def test_removed_dashboards_are_gone(self):
+        for path in ("/counter", "/scrollytelling", "/quant-dashboard"):
+            self.assertEqual(self.client.get(path).status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

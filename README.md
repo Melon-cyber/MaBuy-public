@@ -4,7 +4,7 @@ MaBuy is a personal research and engineering project on cryptocurrency perpetual
 - a Python trading and research codebase;
 - a Telegram bot;
 - a FastAPI backend;
-- a web dashboard;
+- a web assistant (risk calculator, paper account, trade journal);
 - an Expo mobile client.
 
 **Status: research and development. No client capital is managed, and no profitability is claimed.**
@@ -37,13 +37,12 @@ flowchart LR
     API --> DB[("SQLite<br/>src/infrastructure/persistence")]
     BOT --> DB
     API --> MOB["Expo mobile client<br/>mobile/"]
-    WEB["Web dashboard (Telegram WebApp)<br/>public/ + Vercel functions api/"] --> BIN
-    WEB --> GROQ["Groq LLM via api/maia.js"]
+    WEB["Web assistant<br/>public/assistant.html"] --> BIN
     RUST["Rust core src/native/engine_core.rs<br/>(cdylib + ctypes bridge; Hurst & L2/OFI accelerated with Python fallback)"]
     RUST --> RISK
 ```
 
-The web dashboard reads market data directly from Binance's public API and does not use the FastAPI backend.
+The web assistant reads market data directly from Binance's public API and does not use the FastAPI backend.
 
 ## Repository layout
 
@@ -55,7 +54,7 @@ The web dashboard reads market data directly from Binance's public API and does 
 | `src/application/`, `src/presentation/` | Use cases, the FastAPI app (`src/presentation/api/main.py`), the Telegram bot |
 | `scripts/` | Entry points: bot launcher, trading daemon, backtests, maintenance tools |
 | `tests/` | pytest suite |
-| `public/`, `api/` | Static web dashboard and serverless functions (Vercel) |
+| `public/`, `api/` | Web assistant, older static pages and serverless functions (Vercel) |
 | `mobile/` | Expo / React Native client |
 
 ## Safety
@@ -69,37 +68,25 @@ In this public version real orders are **off by default** and need `REAL_TRADING
 
 Never commit real keys. All credentials are read from environment variables; see `.env.example`.
 
-## Web dashboard (trading terminal)
+## Web assistant
 
-`public/mainvest.html` is a Telegram WebApp / web dashboard (live: https://mabuy.vercel.app). The main screen is a dense trading-terminal view.
+`public/assistant.html` is the home page of the site (https://mabuy.vercel.app). It makes no forecasts, asks for no keys and cannot place orders. The interface is in Russian. It has three parts:
+- **Risk calculator.** You enter a stop price. It returns the position size at which hitting the stop costs no more than the chosen risk, with fees and slippage included. It refuses plans where liquidation comes before the stop.
+- **Paper account.** Virtual money, live Binance USD-M prices. Entries and exits use the current bid and ask, plus fees, slippage and funding. When the page is opened again, stops and targets are checked against the candles for the time it was closed. If one candle touched both the stop and the target, the stop is counted.
+- **Trade journal.** Closed paper trades and trades added by hand, with notes, statistics, a JSON backup and a CSV export.
 
-**Data it shows.** All market data comes from Binance's public API in the browser:
-- prices and 24 h statistics (spot `ticker/24hr`);
-- candles (`klines`);
-- the order book (`depth`) — the imbalance is computed from real depth within ±1 % of mid;
-- funding (USD-M `premiumIndex`).
+Good to know:
+- Data is stored only in the browser (`localStorage`). Clearing site data deletes the journal, so save a backup.
+- The page sends only public GET requests to `fapi.binance.com`. If they fail, it says so and opens no positions.
+- The liquidation price is approximate: it uses one maintenance margin rate per coin.
+- After a break longer than three days, hourly candles are used for the middle of the gap.
+- The minute in which a position was opened is checked only while the page is open.
 
-**When Binance is unreachable.** Nothing is simulated:
-- the feed indicator switches to "no connection";
-- the chart shows "no data";
-- the signal shows "no data".
+The calculations are in `public/assistant-core.js`. Run their tests with `node --test tests/web/*.mjs`.
 
-**The "signal".** It is a plain indicator rule: EMA 7/21 crossover, RSI 14, take-profit / stop-loss levels from ATR. Its "strength" is a score on a scale, not a probability, and the page says so.
+Earlier dashboard pages with signals and win rates were removed. The "signal" there was a plain indicator rule, and some pages showed hard-coded statistics when the server did not answer. The Telegram bot and the API still contain forecast features.
 
-**Demo trades.** These are paper trades on a local demo balance. They use the selected coin and amount, and the signal's direction unless the user picks one. PnL uses real prices only.
-
-**Win cards** are labelled either "demo trade" or, when built from a signal, "hypothetical, not a trade result".
-
-## MaIA chat (web dashboard)
-
-The chat in `public/mainvest.html` never talks to an LLM directly. It calls the serverless function `api/maia.js`, which:
-- forwards the question and the recent dialogue to Groq;
-- reads the key only from the server environment (`GROQ_API_KEY` in the Vercel project settings);
-- answers only same-origin requests, unless you list other sites in `ALLOWED_ORIGINS` (comma-separated);
-- rejects oversized input;
-- returns **503** when no key is configured or the model does not answer.
-
-In that case the page says that MaIA is unavailable. It does **not** fall back to invented "analysis" or trading signals; earlier versions did.
+`api/maia.js` is a serverless function that forwards a question to the Groq LLM. The current page does not use it. It needs `GROQ_API_KEY` in the Vercel project settings and returns 503 without it.
 
 ## Running locally
 

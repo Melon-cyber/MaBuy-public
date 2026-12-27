@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Риск-калькулятор, учебный счёт и журнал сделок. Без прогнозов и без доступа к бирже.">
+<title>MaBuy: риск, учебный счёт, журнал</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #eef1f4; --panel: #ffffff; --ink: #16202b; --soft: #586675; --line: #d3dae1;
+  --accent: #1f4fbf; --on-accent: #ffffff; --loss: #b3261e; --gain: #11704a; --note: #fff3d6; --note-ink: #5c4300;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #10161d; --panel: #18212b; --ink: #e6ecf2; --soft: #9aa8b6; --line: #2d3945;
+    --accent: #8db0ff; --on-accent: #0d1a36; --loss: #ff9a90; --gain: #6fd3a6; --note: #3a2f12; --note-ink: #f3dca2;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 20px 0 12px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 0; }
+p { margin: 0; }
+.soft { color: var(--soft); font-size: 14px; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.gain { color: var(--gain); } .loss { color: var(--loss); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.danger { color: var(--loss); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.coins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.coin { text-align: left; padding: 10px 12px; min-width: 0; }
+.coin[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.coin b { display: block; font-size: 14px; }
+.coin .num { display: block; font-size: clamp(14px, 4.2vw, 17px); white-space: nowrap; }
+.coin .soft { display: block; font-size: 13px; line-height: 1.35; }
+nav { display: flex; gap: 4px; margin: 20px 0 16px; border-bottom: 1px solid var(--line); }
+nav button { border: 0; border-radius: 0; background: none; padding: 8px 12px; border-bottom: 3px solid transparent; }
+nav button[aria-selected="true"] { border-color: var(--accent); font-weight: 600; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; }
+.split { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 800px) { .split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.wide { grid-column: 1 / -1; }
+label, .label { display: block; font-size: 14px; color: var(--soft); margin-bottom: 4px; }
+input:not([type=radio]):not([type=checkbox]):not([type=file]), select, textarea {
+  width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page);
+}
+textarea { min-height: 72px; resize: vertical; }
+.choice { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; padding: 0; margin: 0; }
+.choice label { margin: 0; text-align: center; padding: 10px; color: var(--ink); font-size: 16px; cursor: pointer; }
+.choice input { position: absolute; opacity: 0; }
+.choice label:has(:checked) { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.choice label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: -5px; }
+.check { display: flex; gap: 8px; align-items: center; min-height: 32px; margin: 4px 0 0; }
+.check input { width: 18px; height: 18px; }
+.lead { font-size: 30px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
+dl { margin: 16px 0 0; } dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+dt { color: var(--soft); } dd { margin: 0; text-align: right; white-space: nowrap; }
+.message { padding: 10px 12px; border-radius: 8px; background: var(--note); color: var(--note-ink); margin-top: 12px; }
+.ladder { position: relative; height: 210px; margin: 20px 0 4px; }
+.ladder .rail { position: absolute; left: 6px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--line); }
+.ladder .zone { position: absolute; left: 6px; width: 6px; }
+.ladder .mark { position: absolute; left: 0; right: 0; height: 24px; margin-top: -12px; display: flex; justify-content: space-between; align-items: center; padding-left: 28px; font-size: 14px; }
+.ladder .tick { position: absolute; left: 0; width: 18px; height: 2px; margin-top: -1px; background: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 16px; }
+.totals .num { font-size: 20px; display: block; overflow-wrap: anywhere; }
+.list { display: grid; gap: 12px; margin-top: 16px; }
+.trade { border-top: 1px solid var(--line); padding-top: 12px; }
+.row + .totals { margin-top: 12px; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: baseline; }
+.trade textarea { margin-top: 8px; min-height: 48px; }
+section + section, .panel + .panel { margin-top: 16px; }
+.split > .panel { margin-top: 0; }
+summary { cursor: pointer; min-height: 32px; font-weight: 600; }
+footer { margin-top: 24px; }
+#toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); margin: auto; max-width: 480px; background: var(--ink); color: var(--page); padding: 12px 16px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>MaBuy</h1><p class="soft" id="feed" role="status">Подключаюсь к Binance…</p></header>
+  <div class="coins" id="coins" role="group" aria-label="Монета"></div>
+
+  <nav role="tablist" aria-label="Разделы">
+    <button role="tab" id="tab-plan" aria-controls="view-plan" aria-selected="true">Расчёт</button>
+    <button role="tab" id="tab-paper" aria-controls="view-paper" aria-selected="false" tabindex="-1">Учебный счёт</button>
+    <button role="tab" id="tab-journal" aria-controls="view-journal" aria-selected="false" tabindex="-1">Журнал</button>
+  </nav>
+
+  <main>
+    <section id="view-plan" role="tabpanel" aria-labelledby="tab-plan">
+      <div class="split">
+        <form class="panel" id="plan-form" novalidate>
+          <h2 id="plan-title">Сколько можно купить</h2>
+          <div class="fields">
+            <fieldset class="choice wide" aria-label="Направление">
+              <label><input type="radio" name="side" value="long" checked>Лонг</label>
+              <label><input type="radio" name="side" value="short">Шорт</label>
+            </fieldset>
+            <div><label for="deposit">Депозит, USDT</label><input id="deposit" inputmode="decimal" autocomplete="off" value="1000"></div>
+            <div><label for="risk">Риск на сделку, %</label><input id="risk" inputmode="decimal" autocomplete="off" value="1"></div>
+            <div class="wide"><label for="entry">Цена входа</label><input id="entry" inputmode="decimal" autocomplete="off" disabled>
+              <label class="check"><input type="checkbox" id="live" checked>Брать текущую цену</label></div>
+            <div><label for="stop">Стоп, цена</label><input id="stop" inputmode="decimal" autocomplete="off"></div>
+            <div><label for="target">Цель, цена (можно пусто)</label><input id="target" inputmode="decimal" autocomplete="off"></div>
+            <div class="wide"><label for="leverage">Плечо, x</label><input id="leverage" inputmode="decimal" autocomplete="off" value="3"></div>
+          </div>
+        </form>
+        <div class="panel" id="plan-result" aria-live="off"></div>
+      </div>
+    </section>
+
+    <section id="view-paper" role="tabpanel" aria-labelledby="tab-paper" hidden>
+      <div class="panel"><h2>Учебный счёт</h2><div class="totals" id="paper-totals"></div>
+        <p class="soft" style="margin-top:12px">Деньги виртуальные, цены настоящие. Вход и выход считаются по текущим ценам покупки и продажи, с комиссией, проскальзыванием и funding.</p></div>
+      <div class="panel"><h2>Открытые позиции</h2><div class="list" id="positions"></div></div>
+      <details class="panel"><summary>Настройки счёта</summary>
+        <form id="settings" class="fields" style="margin-top:12px" novalidate>
+          <div><label for="fee">Комиссия за одну сторону, %</label><input id="fee" inputmode="decimal"></div>
+          <div><label for="slippage">Проскальзывание, %</label><input id="slippage" inputmode="decimal"></div>
+          <div class="wide"><label for="start">Начальный баланс, USDT</label><input id="start" inputmode="decimal"></div>
+          <button class="wide">Сохранить настройки</button>
+        </form>
+      </details>
+    </section>
+
+    <section id="view-journal" role="tabpanel" aria-labelledby="tab-journal" hidden>
+      <div class="panel">
+        <div class="row"><h2>Итоги</h2><select id="source" aria-label="Какие сделки показать" style="width:auto">
+          <option value="paper">Учебный счёт</option><option value="manual">Добавленные вручную</option></select></div>
+        <div class="totals" id="journal-totals"></div><p class="message" id="sample-note" hidden></p>
+      </div>
+      <div class="panel"><h2>Сделки</h2><div class="list" id="trades"></div></div>
+      <details class="panel"><summary>Добавить свою сделку</summary>
+        <form id="manual" class="fields" style="margin-top:12px" novalidate>
+          <fieldset class="choice wide" aria-label="Направление сделки">
+            <label><input type="radio" name="mside" value="long" checked>Лонг</label>
+            <label><input type="radio" name="mside" value="short">Шорт</label></fieldset>
+          <div><label for="m-symbol">Монета</label><input id="m-symbol" maxlength="20" value="BTCUSDT" autocapitalize="characters"></div>
+          <div><label for="m-quantity">Количество монет</label><input id="m-quantity" inputmode="decimal"></div>
+          <div><label for="m-entry">Цена входа</label><input id="m-entry" inputmode="decimal"></div>
+          <div><label for="m-exit">Цена выхода</label><input id="m-exit" inputmode="decimal"></div>
+          <div><label for="m-fees">Комиссии и funding, USDT</label><input id="m-fees" inputmode="decimal" value="0"></div>
+          <div><label for="m-risk">Сколько рисковал, USDT (можно пусто)</label><input id="m-risk" inputmode="decimal"></div>
+          <div class="wide"><label for="m-closed">Когда закрыта</label><input id="m-closed" type="datetime-local"></div>
+          <button class="wide main">Добавить сделку</button>
+        </form>
+      </details>
+      <div class="panel"><h2>Копия журнала</h2>
+        <p class="soft">Журнал хранится только в этом браузере. Если очистить его данные, журнал пропадёт, поэтому иногда сохраняй копию.</p>
+        <div class="actions"><button id="save-copy">Сохранить копию</button><button id="save-csv">Скачать таблицу CSV</button>
+          <button id="load-copy">Загрузить копию</button><input type="file" id="file" accept="application/json,.json" hidden></div>
+        <div id="import-confirm"></div></div>
+    </section>
+  </main>
+  <footer class="soft">Помощник не предсказывает цену, не подключается к твоему счёту и не отправляет ордера. Расчёт ликвидации приблизительный, точную цену показывает биржа.</footer>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="assistant-core.js"></script>
+<script>
+"use strict";
+const core = MaBuyCore;
+const KEY = "mabuy-assistant-v1";
+const API = "https://fapi.binance.com/fapi/v1/";
+const COINS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const STALE_AFTER = 15000;
+const $ = (id) => document.getElementById(id);
+const quotes = {};
+const funding = {};
+let rules = {};
+// Бот открывает страницу с монетой в адресе, например /?symbol=SOL.
+const asked = `${(new URLSearchParams(location.search).get("symbol") || "").toUpperCase().replace(/USDT$/, "")}USDT`;
+let symbol = COINS.includes(asked) ? asked : COINS[0];
+let ticking = false;
+let toastTimer;
+let storageProblem = "";
+
+/* ---------- Мелкие помощники ---------- */
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== "list") node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  put(node, ...children);
+  return node;
+}
+/** Заменяет содержимое; пропущенные части (null, false) не попадают на страницу текстом. */
+function put(node, ...children) {
+  node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+}
+const number = (text) => {
+  const clean = String(text).replace(/[\s\u00a0]/g, "").replace(",", ".");
+  return clean === "" ? NaN : Number(clean);
+};
+const digitsFor = (price) => (price >= 10000 ? 1 : price >= 10 ? 2 : 4);
+const price = (value) => value.toLocaleString("ru-RU", { minimumFractionDigits: digitsFor(value), maximumFractionDigits: digitsFor(value) });
+const money = (value, signed = false) => `${signed && value > 0 ? "+" : ""}${(Math.abs(value) < 0.005 ? 0 : value).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\u00a0USDT`;
+const percent = (value, digits = 1) => `${(value * 100).toLocaleString("ru-RU", { maximumFractionDigits: digits })}\u00a0%`;
+const amount = (value) => value.toLocaleString("ru-RU", { maximumFractionDigits: 6 });
+const when = (time) => new Date(time).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const coinName = (name) => name.replace(/USDT$/, "");
+const tone = (value) => (value > 0.005 ? "num gain" : value < -0.005 ? "num loss" : "num");
+const total = (label, value, className = "num") => h("div", {}, h("span", { className: "soft" }, label), h("span", { className }, value));
+const line = (label, value, className = "num") => h("div", {}, h("dt", {}, label), h("dd", { className }, value));
+const isLive = (name) => quotes[name] && Date.now() - quotes[name].at < STALE_AFTER;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000);
+}
+
+/* ---------- Хранение ---------- */
+function load() {
+  const raw = localStorage.getItem(KEY);
+  return raw === null ? core.emptyState() : core.readState(JSON.parse(raw));
+}
+let state = core.emptyState();
+try { state = load(); } catch (error) {
+  storageProblem = "Сохранённый журнал не читается. Я его не трогаю: новые сделки не сохраняются, пока ты не загрузишь копию.";
+}
+/** Каждое изменение читает свежие данные, чтобы вторая вкладка ничего не затёрла. */
+function change(edit) {
+  if (storageProblem) { toast(storageProblem); return false; }
+  try {
+    const next = load();
+    if (edit(next) === false) return false;
+    localStorage.setItem(KEY, JSON.stringify(next));
+    state = next;
+  } catch (error) {
+    toast("Не получилось сохранить: браузер не даёт записать данные.");
+    return false;
+  }
+  render();
+  return true;
+}
+const costs = () => ({ fee: state.settings.feePercent / 100, slippage: state.settings.slippagePercent / 100 });
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/* ---------- Данные Binance: только открытые GET-запросы без ключей ---------- */
+async function get(path, params) {
+  const query = params ? `?${new URLSearchParams(params)}` : "";
+  const response = await fetch(API + path + query, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error(`Binance ответил ${response.status}`);
+  return response.json();
+}
+async function loadQuote(name) {
+  const data = await get("ticker/bookTicker", { symbol: name });
+  const quote = { bid: Number(data.bidPrice), ask: Number(data.askPrice), at: Date.now() };
+  if (!(quote.bid > 0 && quote.ask >= quote.bid)) throw new Error("Неверная цена");
+  quotes[name] = quote;
+  return quote;
+}
+async function loadFunding() {
+  await Promise.all(COINS.map(async (name) => {
+    const data = await get("premiumIndex", { symbol: name });
+    funding[name] = { rate: Number(data.lastFundingRate), next: Number(data.nextFundingTime) };
+  }));
+}
+async function loadRules() {
+  const data = await get("exchangeInfo");
+  const next = {};
+  for (const item of data.symbols.filter((entry) => COINS.includes(entry.symbol))) {
+    const filter = (type) => item.filters.find((entry) => entry.filterType === type) || {};
+    next[item.symbol] = {
+      step: Number((filter("MARKET_LOT_SIZE").stepSize || filter("LOT_SIZE").stepSize)),
+      minNotional: Number(filter("MIN_NOTIONAL").notional),
+    };
+  }
+  rules = next;
+}
+async function loadCandles(name, segment) {
+  const candles = [];
+  let from = segment.from;
+  while (from < segment.to) {
+    const page = await get("klines", { symbol: name, interval: segment.interval, startTime: from, endTime: segment.to - 1, limit: 1500 });
+    if (!page.length) break;
+    for (const row of page) candles.push({ time: row[0], open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), end: row[6] + 1 });
+    from = page[page.length - 1][6] + 1;
+  }
+  return candles;
+}
+async function loadFundingRates(position, until) {
+  const rates = [];
+  let from = position.openedAt + 1;
+  while (from <= until) {
+    const page = await get("fundingRate", { symbol: position.symbol, startTime: from, endTime: until, limit: 1000 });
+    for (const row of page) {
+      const mark = Number(row.markPrice);
+      // markPrice бывает пустым, тогда берём цену входа: разница в funding незначительна.
+      rates.push({ time: row.fundingTime, rate: Number(row.fundingRate), price: mark > 0 ? mark : position.entryFill });
+    }
+    if (page.length < 1000) break;
+    from = page[page.length - 1].fundingTime + 1;
+  }
+  return rates;
+}
+
+/* ---------- Учебный счёт ---------- */
+async function closePosition(position, exit, closedAt) {
+  const cost = core.fundingCost(position, await loadFundingRates(position, closedAt), closedAt);
+  return change((next) => {
+    const index = next.positions.findIndex((item) => item.id === position.id);
+    if (index < 0) return false; // уже закрыта в другой вкладке
+    const [current] = next.positions.splice(index, 1);
+    next.trades.push({ ...core.closeTrade(current, exit, closedAt, cost, costs()), source: "paper", followed: null });
+    toast(`${coinName(position.symbol)}: ${{ stop: "сработал стоп", target: "достигнута цель", manual: "позиция закрыта" }[exit.reason]}.`);
+  });
+}
+/** Сначала история с прошлой проверки, потом текущая цена. Так стоп не потеряется, пока страница закрыта. */
+async function checkPosition(position) {
+  for (const segment of core.candleSegments(position.checkedAt, Date.now())) {
+    const candles = (await loadCandles(position.symbol, segment)).filter((candle) => candle.end <= Date.now());
+    for (const candle of candles) {
+      const exit = core.candleExit(position, candle);
+      if (exit) { await closePosition(position, exit, candle.end); return; }
+    }
+    if (candles.length) {
+      const checkedAt = candles[candles.length - 1].end;
+      position = { ...position, checkedAt };
+      change((next) => {
+        const current = next.positions.find((item) => item.id === position.id);
+        if (!current) return false;
+        current.checkedAt = Math.max(current.checkedAt, checkedAt);
+      });
+    }
+  }
+  if (!isLive(position.symbol)) return;
+  const exit = core.quoteExit(position, quotes[position.symbol]);
+  if (exit) await closePosition(position, exit, Date.now());
+}
+async function tick() {
+  if (ticking || document.hidden) return;
+  ticking = true;
+  try {
+    await Promise.allSettled(COINS.map(loadQuote));
+    await Promise.allSettled(state.positions.map(checkPosition));
+  } finally {
+    ticking = false;
+    // Журнал меняется только вместе со сделками, поэтому здесь его не перерисовываем.
+    renderCoins(); renderPlan(); renderPaper();
+  }
+}
+const free = () => core.stats(paperTrades(), state.startBalance).balance - state.positions.reduce((sum, item) => sum + item.margin, 0);
+const paperTrades = () => state.trades.filter((trade) => trade.source === "paper");
+function openResult(position) {
+  const quote = quotes[position.symbol];
+  if (!quote) return null;
+  const sign = core.sideSign(position.side);
+  const exitFill = core.fill(sign > 0 ? quote.bid : quote.ask, sign, "close", costs().slippage);
+  return core.tradeResult({ side: position.side, quantity: position.quantity, entryFill: position.entryFill, exitFill, fee: costs().fee }).net;
+}
+async function openPosition(button) {
+  button.disabled = true;
+  try {
+    await loadQuote(symbol);
+    const plan = core.plan(planInput());
+    if (!plan.ok) { toast(plan.errors[0]); return; }
+    if (plan.margin > free()) { toast(`На учебном счёте свободно ${money(free())}, а на залог нужно ${money(plan.margin)}.`); return; }
+    const now = Date.now();
+    const input = planInput();
+    const opened = change((next) => {
+      next.positions.push({
+        id: newId(), symbol, side: input.side, quantity: plan.quantity, entryFill: plan.entryFill, stop: input.stop,
+        target: input.target, leverage: input.leverage, margin: plan.margin, risk: plan.loss, openedAt: now, checkedAt: now, note: "",
+      });
+    });
+    if (opened) { toast("Позиция открыта на учебном счёте."); show("paper"); }
+  } catch (error) {
+    toast("Нет связи с Binance, позиция не открыта.");
+  } finally { renderPlan(); }
+}
+
+/* ---------- Экран «Расчёт» ---------- */
+function planInput() {
+  const side = document.querySelector("input[name=side]:checked").value;
+  const quote = quotes[symbol];
+  const live = $("live").checked;
+  return {
+    side, symbol, deposit: number($("deposit").value), riskPercent: number($("risk").value), leverage: number($("leverage").value),
+    entry: live ? (quote ? (side === "long" ? quote.ask : quote.bid) : NaN) : number($("entry").value),
+    stop: number($("stop").value), target: $("target").value.trim() === "" ? null : number($("target").value),
+    rules: rules[symbol] || null, ...costs(),
+  };
+}
+function ladder(input, plan) {
+  const marks = [["Стоп", input.stop], ["Вход", input.entry], ["Безубыток", plan.breakEven]];
+  if (input.target !== null) marks.push(["Цель", input.target]);
+  const reach = Math.abs(input.entry - input.stop) * 2.5;
+  // Далёкая ликвидация сжала бы шкалу, тогда она остаётся только в таблице.
+  if (plan.liquidation !== null && Math.abs(plan.liquidation - input.entry) <= Math.max(reach, Math.abs((input.target ?? input.entry) - input.entry))) marks.push(["Ликвидация", plan.liquidation]);
+  marks.sort((a, b) => b[1] - a[1]);
+  const top = marks[0][1];
+  const bottom = marks[marks.length - 1][1];
+  const y = (value) => 14 + (top - value) / (top - bottom) * 182;
+  const labels = marks.map(([, value]) => y(value));
+  for (let i = 1; i < labels.length; i += 1) labels[i] = Math.max(labels[i], labels[i - 1] + 24);
+  for (let i = labels.length - 1, limit = 198; i >= 0; i -= 1, limit -= 24) labels[i] = Math.min(labels[i], limit);
+  const zone = (from, to, color) => h("div", { className: "zone", style: `top:${Math.min(y(from), y(to))}px;height:${Math.abs(y(from) - y(to))}px;background:${color}` });
+  return h("div", { className: "ladder", role: "img", ariaLabel: marks.map(([name, value]) => `${name} ${price(value)}`).join(", ") },
+    h("div", { className: "rail" }), zone(input.entry, input.stop, "var(--loss)"),
+    input.target !== null && plan.profit > 0 && zone(plan.breakEven, input.target, "var(--gain)"),
+    marks.map(([, value]) => h("div", { className: "tick", style: `top:${y(value)}px` })),
+    marks.map(([name, value], i) => h("div", { className: "mark", style: `top:${labels[i]}px` }, h("span", {}, name), h("span", { className: "num" }, price(value)))));
+}
+function renderPlan() {
+  const input = planInput();
+  if ($("live").checked) $("entry").value = Number.isFinite(input.entry) ? price(input.entry) : "";
+  $("plan-title").textContent = input.side === "long" ? "Сколько можно купить" : "Сколько можно продать";
+  const box = $("plan-result");
+  if ($("stop").value.trim() === "") {
+    box.replaceChildren(h("h2", {}, "Поставь стоп"), h("p", { className: "soft" }, "Напиши цену, на которой ты признаешь, что ошибся. Размер позиции подберётся так, чтобы этот стоп вместе с комиссиями стоил не больше выбранного риска."));
+    return;
+  }
+  const plan = core.plan(input);
+  if (!plan.ok) {
+    box.replaceChildren(h("h2", {}, "Так открывать нельзя"), ...plan.errors.map((text) => h("p", { className: "message" }, text)));
+    return;
+  }
+  const live = $("live").checked;
+  const ready = live && isLive(symbol) && !storageProblem;
+  const focused = document.activeElement?.id === "open";
+  put(box,
+    h("p", { className: "soft" }, "Размер позиции"),
+    h("p", { className: "lead num" }, `${amount(plan.quantity)} ${coinName(symbol)}`),
+    h("p", { className: "soft" }, `это ${money(plan.notional)}, залог ${money(plan.margin)}`),
+    ladder(input, plan),
+    h("dl", {},
+      line("Потеря, если сработает стоп", money(-plan.loss), "num loss"),
+      line("из них комиссии и проскальзывание", money(plan.costs)),
+      plan.profit !== null && line("Результат на цели", money(plan.profit, true), tone(plan.profit)),
+      plan.ratio > 0 && line("Прибыль к риску", `${plan.ratio.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} к 1`),
+      plan.requiredWinRate !== null && line("Для выхода в ноль нужно удачных сделок", `от ${percent(plan.requiredWinRate, 0)}`),
+      line("Ликвидация, примерно", plan.liquidation === null ? "нет при плече 1x" : price(plan.liquidation))),
+    ...plan.warnings.map((text) => h("p", { className: "message" }, text)),
+    !rules[symbol] && h("p", { className: "message" }, "Правила биржи не загрузились, поэтому количество не округлено."),
+    h("div", { className: "actions" }, h("button", { id: "open", className: "main", type: "button", disabled: !ready, onclick: (event) => openPosition(event.currentTarget) }, "Открыть на учебном счёте")),
+    !ready && h("p", { className: "soft" }, live ? "Жду свежую цену Binance." : "Учебный счёт открывает сделки только по текущей цене."));
+  if (focused) $("open").focus();
+}
+
+/* ---------- Остальные экраны ---------- */
+function renderCoins() {
+  $("coins").replaceChildren(...COINS.map((name) => {
+    const rate = funding[name];
+    const focused = document.activeElement?.dataset?.coin === name;
+    const node = h("button", { className: "coin", ariaPressed: String(name === symbol), onclick: () => { if (name !== symbol) { symbol = name; $("stop").value = ""; $("target").value = ""; if (!$("live").checked) $("entry").value = ""; render(); } } },
+      h("b", {}, coinName(name)), h("span", { className: "num" }, quotes[name] ? price((quotes[name].bid + quotes[name].ask) / 2) : "нет цены"),
+      h("span", { className: "soft" }, rate ? `funding ${percent(rate.rate, 4)}` : "funding: нет данных"));
+    node.dataset.coin = name;
+    if (focused) queueMicrotask(() => node.focus());
+    return node;
+  }));
+  const live = COINS.filter(isLive);
+  $("feed").textContent = storageProblem || (live.length === COINS.length ? "Цены фьючерсов Binance, обновляются каждые 5 секунд"
+    : live.length ? "Часть цен не обновляется" : Object.keys(quotes).length ? "Нет связи с Binance, цены устарели" : "Нет связи с Binance");
+}
+function renderPaper() {
+  const result = core.stats(paperTrades(), state.startBalance);
+  const open = state.positions.map(openResult);
+  const known = open.every((value) => value !== null);
+  const floating = known ? open.reduce((sum, value) => sum + value, 0) : null;
+  $("paper-totals").replaceChildren(
+    total("Баланс", money(result.balance)),
+    total("С открытыми позициями", known ? money(result.balance + floating) : "нет цены"),
+    total("Свободно для залога", money(free())),
+    total("Результат за всё время", money(result.net, true), tone(result.net)));
+  const stale = state.positions.some((position) => !isLive(position.symbol));
+  if ($("positions").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  $("positions").replaceChildren(...(state.positions.length ? [
+    stale && h("p", { className: "message" }, "Нет свежих цен. Стоп и цель проверю по истории, когда связь вернётся."),
+    ...state.positions.map((position, i) => h("article", { className: "trade" },
+      h("div", { className: "row" }, h("h3", {}, `${coinName(position.symbol)}, ${position.side === "long" ? "лонг" : "шорт"}`),
+        h("span", { className: open[i] === null ? "num" : tone(open[i]) }, open[i] === null ? "нет цены" : money(open[i], true))),
+      h("p", { className: "soft num" }, `${amount(position.quantity)} по ${price(position.entryFill)} · стоп ${price(position.stop)}${position.target === null ? "" : ` · цель ${price(position.target)}`}`),
+      h("p", { className: "soft" }, `Открыта ${when(position.openedAt)}. Сумма выше без funding, он добавится при закрытии.`),
+      noteField(position, "positions", "Почему открываешь"),
+      h("div", { className: "actions" }, h("button", { disabled: !isLive(position.symbol), onclick: (event) => closeNow(position, event.currentTarget) }, "Закрыть по текущей цене"))))].filter(Boolean)
+    : [h("p", { className: "soft" }, "Позиций нет. Посчитай сделку на первой вкладке и открой её здесь без настоящих денег.")]));
+}
+async function closeNow(position, button) {
+  button.disabled = true;
+  try {
+    const quote = await loadQuote(position.symbol);
+    await closePosition(position, { reason: "manual", price: position.side === "long" ? quote.bid : quote.ask }, Date.now());
+  } catch (error) { toast("Нет связи с Binance, позиция не закрыта."); render(); }
+}
+function noteField(item, listName, placeholder) {
+  return h("textarea", {
+    value: item.note || "", placeholder, ariaLabel: placeholder, maxLength: 1000,
+    onchange: (event) => { const note = event.target.value; change((next) => { const found = next[listName].find((entry) => entry.id === item.id); if (!found) return false; found.note = note; }); },
+  });
+}
+function renderJournal() {
+  const source = $("source").value;
+  const list = state.trades.filter((trade) => trade.source === source);
+  const result = core.stats(list, state.startBalance);
+  $("journal-totals").replaceChildren(
+    total("Сделок", String(result.count)), total("Итог после расходов", money(result.net, true), tone(result.net)),
+    total("Комиссии и funding", money(result.fees + result.funding)),
+    total("Удачных", result.winRate === null ? "нет сделок" : percent(result.winRate, 0)),
+    total("Средний результат, в рисках", result.averageR === null ? "нет данных" : `${result.averageR.toLocaleString("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" })} R`),
+    total("Убытков подряд, максимум", String(result.worstStreak)),
+    ...(source === "paper" ? [total("Самая большая просадка", percent(result.maxDrawdown))] : []));
+  $("sample-note").hidden = result.count === 0 || result.count >= 100;
+  $("sample-note").textContent = "Сделок пока мало (меньше 100), чтобы отличить умение от везения.";
+  if ($("trades").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  const shown = [...list].sort((a, b) => b.closedAt - a.closedAt);
+  $("trades").replaceChildren(...(shown.length ? shown.slice(0, 200).map(tradeCard) : [h("p", { className: "soft" }, "Здесь появятся закрытые сделки.")]),
+    ...(shown.length > 200 ? [h("p", { className: "soft" }, `Показаны последние 200 из ${shown.length}. Все есть в таблице CSV.`)] : []));
+}
+function tradeCard(trade) {
+  const reason = { stop: "стоп", target: "цель", manual: "закрыта вручную" }[trade.reason] || "добавлена вручную";
+  const setFollowed = (value) => change((next) => { const found = next.trades.find((entry) => entry.id === trade.id); if (!found) return false; found.followed = found.followed === value ? null : value; });
+  const remove = h("button", { className: "danger", onclick: () => {
+    if (remove.dataset.sure) change((next) => { next.trades = next.trades.filter((entry) => entry.id !== trade.id); });
+    else { remove.dataset.sure = "1"; remove.textContent = "Точно удалить?"; }
+  } }, "Удалить");
+  return h("article", { className: "trade" },
+    h("div", { className: "row" }, h("h3", {}, `${coinName(trade.symbol)}, ${trade.side === "long" ? "лонг" : "шорт"}: ${reason}`),
+      h("span", { className: tone(trade.net) }, `${money(trade.net, true)}${Number.isFinite(trade.r) ? ` · ${trade.r.toLocaleString("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" })} R` : ""}`)),
+    h("p", { className: "soft num" }, `${amount(trade.quantity)}: ${price(trade.entryFill)} → ${price(trade.exitFill)} · расходы ${money(trade.fees + trade.funding)}`),
+    h("p", { className: "soft" }, `Закрыта ${when(trade.closedAt)}`),
+    trade.ambiguous && h("p", { className: "soft" }, "В одной свече были и стоп, и цель. Порядок неизвестен, поэтому засчитан стоп."),
+    noteField(trade, "trades", "Что понял из этой сделки"),
+    h("div", { className: "actions" },
+      h("button", { ariaPressed: String(trade.followed === true), className: trade.followed === true ? "main" : "", onclick: () => setFollowed(true) }, "По плану"),
+      h("button", { ariaPressed: String(trade.followed === false), className: trade.followed === false ? "main" : "", onclick: () => setFollowed(false) }, "Не по плану"),
+      trade.source === "manual" && remove));
+}
+function render() { renderCoins(); renderPlan(); renderPaper(); renderJournal(); }
+
+/* ---------- События ---------- */
+const views = ["plan", "paper", "journal"];
+function show(name) {
+  for (const view of views) {
+    $(`view-${view}`).hidden = view !== name;
+    $(`tab-${view}`).setAttribute("aria-selected", String(view === name));
+    $(`tab-${view}`).tabIndex = view === name ? 0 : -1;
+  }
+}
+views.forEach((view, i) => {
+  $(`tab-${view}`).addEventListener("click", () => show(view));
+  $(`tab-${view}`).addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    const next = views[(i + step + views.length) % views.length];
+    show(next); $(`tab-${next}`).focus();
+  });
+});
+$("plan-form").addEventListener("input", () => { $("entry").disabled = $("live").checked; renderPlan(); });
+$("plan-form").addEventListener("submit", (event) => event.preventDefault());
+$("source").addEventListener("change", renderJournal);
+function fillSettings() {
+  $("fee").value = state.settings.feePercent; $("slippage").value = state.settings.slippagePercent; $("start").value = state.startBalance;
+}
+$("settings").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const next = { fee: number($("fee").value), slippage: number($("slippage").value), start: number($("start").value) };
+  if (!(next.fee >= 0 && next.fee <= 5 && next.slippage >= 0 && next.slippage <= 5 && next.start > 0)) { toast("Проверь числа: комиссия и проскальзывание от 0 до 5 %, баланс больше нуля."); return; }
+  if (change((s) => { s.settings = { feePercent: next.fee, slippagePercent: next.slippage }; s.startBalance = next.start; })) toast("Настройки сохранены.");
+});
+$("manual").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const side = document.querySelector("input[name=mside]:checked").value;
+  const [quantity, entryFill, exitFill, fees] = ["m-quantity", "m-entry", "m-exit", "m-fees"].map((id) => number($(id).value));
+  const risk = $("m-risk").value.trim() === "" ? null : number($("m-risk").value);
+  const closedAt = new Date($("m-closed").value).getTime();
+  const name = $("m-symbol").value.trim().toUpperCase();
+  if (!name || !(quantity > 0 && entryFill > 0 && exitFill > 0) || !Number.isFinite(fees) || (risk !== null && !(risk > 0)) || !Number.isFinite(closedAt)) {
+    toast("Заполни монету, количество, цены, расходы и дату закрытия."); return;
+  }
+  const result = core.tradeResult({ side, quantity, entryFill, exitFill, fee: 0 });
+  const net = result.gross - fees;
+  const added = change((next) => { next.trades.push({ id: newId(), source: "manual", symbol: name, side, quantity, entryFill, exitFill, openedAt: closedAt, closedAt, gross: result.gross, fees, funding: 0, net, r: risk ? net / risk : null, reason: "added", followed: null, note: "" }); });
+  if (added) { for (const id of ["m-quantity", "m-entry", "m-exit", "m-risk"]) $(id).value = ""; $("source").value = "manual"; renderJournal(); toast("Сделка добавлена."); }
+});
+function download(name, type, text) {
+  const link = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+$("save-copy").addEventListener("click", () => {
+  if (storageProblem) download(`mabuy-povrezhdennyj-${today()}.json`, "application/json", localStorage.getItem(KEY) || "");
+  else download(`mabuy-zhurnal-${today()}.json`, "application/json", JSON.stringify(state, null, 1));
+});
+$("save-csv").addEventListener("click", () => download(`mabuy-sdelki-${today()}.csv`, "text/csv;charset=utf-8", core.toCsv(state.trades)));
+$("load-copy").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const [file] = $("file").files;
+  $("file").value = "";
+  if (!file) return;
+  let copy;
+  try { copy = core.readState(JSON.parse(await file.text())); } catch (error) { toast("Этот файл не подходит: нужна копия журнала MaBuy."); return; }
+  $("import-confirm").replaceChildren(
+    h("p", { className: "message" }, `В копии сделок: ${copy.trades.length}, открытых позиций: ${copy.positions.length}. Она заменит всё, что есть сейчас (сделок: ${state.trades.length}, позиций: ${state.positions.length}).`),
+    h("div", { className: "actions" },
+      h("button", { className: "main", onclick: () => {
+        try { localStorage.setItem(KEY, JSON.stringify(copy)); } catch (error) { toast("Не получилось сохранить копию."); return; }
+        storageProblem = ""; state = copy; $("import-confirm").replaceChildren(); fillSettings(); render(); toast("Копия загружена.");
+      } }, "Заменить журнал"),
+      h("button", { onclick: () => $("import-confirm").replaceChildren() }, "Отмена")));
+});
+window.addEventListener("storage", (event) => { if (event.key === KEY && !storageProblem) { try { state = load(); render(); } catch (error) { /* другая вкладка пишет; прочитаем при следующем изменении */ } } });
+document.addEventListener("visibilitychange", tick);
+
+const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+$("m-closed").value = local;
+fillSettings();
+render();
+tick();
+setInterval(tick, 5000);
+const refreshFunding = () => loadFunding().catch(() => {}).finally(renderCoins);
+refreshFunding();
+setInterval(refreshFunding, 5 * 60000);
+loadRules().catch(() => {}).finally(renderPlan);
+</script>
+</body>
+</html>
