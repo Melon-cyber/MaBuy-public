@@ -336,6 +336,8 @@ class MaBuyV4EnsembleEngine:
 
         # 2. PyTorch Multi-Horizon Neural Head Inference with Causal Sequence Buffer (Sub-30ms)
         try:
+            if not self._pytorch_weights_loaded:
+                raise RuntimeError("no trained PyTorch weights, using the GBDT estimate instead")
             # Extract real chronological market feature matrix from GBDT engine with unified 18 features
             _, feature_matrix = self.gbdt_engine._extract_real_market_feature_matrix(
                 symbol, timeframe=timeframe, limit=60, feature_cols=self.pytorch_feature_cols
@@ -512,7 +514,11 @@ class MaBuyV4EnsembleEngine:
             orderbook_summary=obi_summary,
             market_regime=regime_name,
             hurst_exponent=hurst,
-            model_version="MaBuy-V4-Titan-Ensemble (MultiHorizon-PyTorch+GBDT+NLP+OFI+Hurst)",
+            model_version=(
+                "MaBuy-V4-Titan-Ensemble (MultiHorizon-PyTorch+GBDT+NLP+OFI+Hurst)"
+                if self._pytorch_weights_loaded
+                else "MaBuy-V4-Titan-Ensemble (GBDT+NLP+OFI+Hurst, no PyTorch weights)"
+            ),
             tier_applied=user_tier
         )
 

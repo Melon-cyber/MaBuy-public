@@ -172,11 +172,11 @@
   <div class="top-header">
     <div>
       <div class="brand-title">🛡️ MABUY CITADEL</div>
-      <div class="brand-sub">MEDALLION TIER · 7/7 DEFENSE GATES</div>
+      <div class="brand-sub">PAPER TRADING · ИССЛЕДОВАТЕЛЬСКИЙ СТЕНД</div>
     </div>
     <div class="status-badge">
       <div class="dot" id="wsDot"></div>
-      <div class="status-text" id="wsText">12ms · Online</div>
+      <div class="status-text" id="wsText">Нет связи</div>
     </div>
   </div>
 
@@ -254,6 +254,18 @@
     const urlParams = new URLSearchParams(window.location.search);
     const AUTH_TOKEN = urlParams.get('token') || localStorage.getItem('MABUY_AUTH_TOKEN') || '';
 
+    // The API sends null when a value is unknown. Show a dash, never an example number.
+    const known = v => v !== null && v !== undefined;
+    const usd = (v, sign = false) => known(v) ? (v < 0 ? '-$' : sign ? '+$' : '$') + Math.abs(v).toFixed(2) : '—';
+    const pct = (v, digits = 2) => known(v) ? Number(v).toFixed(digits) + '%' : '—';
+    const pnlColorOf = v => !known(v) ? '#8A92A6' : v >= 0 ? '#00FF66' : '#FF3366';
+    const ACCOUNT_LABELS = {
+      PAPER: 'ВИРТУАЛЬНЫЙ СЧЁТ (PAPER)',
+      BINANCE_REST_LIVE: 'РЕАЛЬНЫЙ СЧЁТ (BINANCE USD-M)',
+      UNAVAILABLE: 'BINANCE НЕ ОТВЕЧАЕТ'
+    };
+    let lastError = null;
+
     let currentTab = 'cockpit';
     let dashData = null;
     let gateData = null;
@@ -289,7 +301,7 @@
     let chatHistory = [
       {
         role: "assistant",
-        content: "Приветствую, Создатель. Я — Astra (gpt-6-astra), твой квантовый советник. Мы на пике: все 7 защитных гейтов активны, депозит в безопасности. Я подключила полный каталог из 300 культовых шедевров (100 Аниме, 100 Фильмов, 100 Сериалов) с гарантированной русской озвучкой и выбором студии, а также настроила музыку БЕЗ РЕКЛАМЫ и прямой запуск твоего Spotify. Что включим или какой анализ проведем?"
+        content: "Приветствую, Создатель. Я — Astra (gpt-6-astra), твой квантовый советник. Я подключила полный каталог из 300 культовых шедевров (100 Аниме, 100 Фильмов, 100 Сериалов) с гарантированной русской озвучкой и выбором студии, а также настроила музыку БЕЗ РЕКЛАМЫ и прямой запуск твоего Spotify. Что включим или какой анализ проведем?"
       }
     ];
 
@@ -301,7 +313,9 @@
       const opts = { method, headers };
       if (body) opts.body = JSON.stringify(body);
       const res = await fetch(`${API_BASE}/api/v1/mobile${endpoint}`, opts);
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}`);
+      return data;
     }
 
     // Connect WebSocket
@@ -313,17 +327,19 @@
         const dot = document.getElementById('wsDot');
         const txt = document.getElementById('wsText');
         if (dot) dot.style.background = '#00FF66';
-        if (txt) txt.textContent = '12ms · Online';
+        if (txt) txt.textContent = 'Online';
       };
 
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data);
           if (msg.type === 'heartbeat') {
+            const dot = document.getElementById('wsDot');
             const txt = document.getElementById('wsText');
-            if (txt) txt.textContent = `${msg.data.server_latency_ms || 12}ms · Online`;
-            if (dashData && msg.data.equity_usd) {
-              dashData.equity_usd = msg.data.equity_usd;
+            if (dot) dot.style.background = msg.data.daemon_alive ? '#00FF66' : '#FFAA00';
+            if (txt) txt.textContent = msg.data.daemon_alive ? 'Online' : 'Демон не запущен';
+            if (dashData?.portfolio) {
+              dashData.portfolio.total_equity_usd = msg.data.equity_usd;
               if (currentTab === 'cockpit') renderCockpit();
             }
           }
@@ -360,27 +376,10 @@
       const area = document.getElementById('contentArea');
       if (!area) return;
 
-      const equity = dashData?.portfolio?.total_equity_usd ?? dashData?.equity_usd ?? dashData?.balance_usd ?? 40.20;
-      const freeMargin = dashData?.portfolio?.free_margin_usd ?? dashData?.free_margin_usd ?? equity;
-      const leverage = dashData?.portfolio?.effective_leverage ?? "1.0x (Cash)";
-      const sharpe = dashData?.model?.sharpe_oos ?? "1.25";
-      const pnlVal = dashData?.pnl?.daily_usd ?? -55.68;
-      const pnlPct = dashData?.pnl?.daily_percent ?? -138.51;
-      const pnlColor = pnlVal >= 0 ? '#00FF66' : '#FF3366';
-      const winRate = dashData?.pnl?.win_rate_pct ?? 53.8;
-      const closedTrades = dashData?.pnl?.closed_trades_sample ?? 13;
-      const unrealized = dashData?.pnl?.unrealized_usd ?? 0;
-      const liqBuffer = dashData?.risk?.liquidation_protection_buffer ?? ">= 20.0%";
-
-      const gates = (gateData && gateData.gates && gateData.gates.length > 0) ? gateData.gates : [
-        { name: "Binance USD-M Sub-50ms Feed", status: "ONLINE", desc: "Primary Venue · 18ms" },
-        { name: "Bybit Linear Canary Feed", status: "ONLINE", desc: "Canary Shadow · 24ms" },
-        { name: "OKX Swap Canary Feed", status: "ONLINE", desc: "Canary Shadow · 28ms" },
-        { name: "Unified Portfolio Risk Kernel", status: "ACTIVE", desc: "Quarter-Kelly + Correlation Haircut" },
-        { name: "Smart Order Router (Maker-First)", status: "ACTIVE", desc: "Microprice Pegging + Atomic Stop Sync" },
-        { name: "SOL/BTC Statistical Arbitrage", status: "ACTIVE", desc: "Kalman Filter + Ornstein-Uhlenbeck" },
-        { name: "CECL Multi-Venue Liquidation Buffer", status: "ACTIVE", desc: "Buffer >= 20% Hard Barrier" }
-      ];
+      const portfolio = dashData?.portfolio || {};
+      const pnl = dashData?.pnl || {};
+      const gates = gateData?.gates || [];
+      const activeGates = gates.length ? `${gateData.total_active} / ${gateData.total_configured}` : '—';
 
       const gatesHtml = gates.map(g => `
         <div class="gate-row">
@@ -388,57 +387,56 @@
             <div class="gate-dot" style="background: ${g.status === 'ACTIVE' || g.status === 'ONLINE' ? '#00FF66' : '#FFAA00'}"></div>
             <div>
               <div class="gate-name">${g.name}</div>
-              <div class="gate-desc">${g.details || g.desc || (g.mode ? g.mode + (g.latency_ms ? ' · ' + g.latency_ms + 'ms' : '') : '')}</div>
+              <div class="gate-desc">${g.details || g.desc || g.mode || ''}</div>
             </div>
           </div>
-          <div class="gate-tag">${g.status}</div>
+          <div class="gate-tag" style="color: ${g.status === 'ACTIVE' || g.status === 'ONLINE' ? '#00FF66' : '#FFAA00'}">${g.status}</div>
         </div>
       `).join('');
 
       area.innerHTML = `
+        ${lastError ? `<div class="card" style="border-color: #FFAA00;">Нет данных с сервера: <span id="errorText"></span></div>` : ''}
         <div class="card">
-          <div class="card-label">CITADEL TOTAL EQUITY (BINANCE USD-M)</div>
-          <div class="equity-val">$${Number(equity).toFixed(2)} <span>USD</span></div>
+          <div class="card-label">${ACCOUNT_LABELS[dashData?.account_source] || 'СЧЁТ: НЕТ ДАННЫХ'}</div>
+          <div class="equity-val">${usd(portfolio.total_equity_usd)} <span>USD</span></div>
           <div class="equity-sub">
-            <span>Free Margin: <b>$${Number(freeMargin).toFixed(2)}</b></span>
-            <span>Leverage: <b>${leverage}</b></span>
-            <span>Sharpe: <b style="color: #00E5FF">${sharpe}</b></span>
+            <span>Free Margin: <b>${usd(portfolio.free_margin_usd)}</b></span>
+            <span>Leverage: <b>${portfolio.effective_leverage ?? '—'}</b></span>
           </div>
         </div>
 
         <div class="grid">
           <div class="tile">
-            <div class="tile-label">DAILY 24H PNL</div>
-            <div class="tile-val" style="color: ${pnlColor}">
-              ${pnlVal >= 0 ? '+' : ''}$${Number(pnlVal).toFixed(2)}
-            </div>
-            <div class="tile-sub" style="color: ${pnlColor}">${Number(pnlPct).toFixed(2)}%</div>
+            <div class="tile-label">24H REALIZED PNL</div>
+            <div class="tile-val" style="color: ${pnlColorOf(pnl.daily_usd)}">${usd(pnl.daily_usd, true)}</div>
+            <div class="tile-sub">${pct(pnl.daily_percent)}</div>
           </div>
 
           <div class="tile">
             <div class="tile-label">WIN RATE</div>
-            <div class="tile-val" style="color: #00E5FF">${Number(winRate).toFixed(1)}%</div>
-            <div class="tile-sub">${closedTrades} closed trades</div>
+            <div class="tile-val" style="color: #00E5FF">${pct(pnl.win_rate_pct, 1)}</div>
+            <div class="tile-sub">${pnl.closed_trades_sample ?? '—'} closed trades</div>
           </div>
 
           <div class="tile">
             <div class="tile-label">UNREALIZED</div>
-            <div class="tile-val" style="color: #FFD700">$${Number(unrealized).toFixed(2)}</div>
-            <div class="tile-sub">Trailing Active</div>
+            <div class="tile-val" style="color: #FFD700">${usd(pnl.unrealized_usd)}</div>
+            <div class="tile-sub">Открытых позиций: ${dashData?.risk?.active_positions_count ?? '—'}</div>
           </div>
 
           <div class="tile">
-            <div class="tile-label">DEFENSE GATES</div>
-            <div class="tile-val" style="color: #00FF66">7 / 7</div>
-            <div class="tile-sub">Buffer ${liqBuffer}</div>
+            <div class="tile-label">МОДУЛИ</div>
+            <div class="tile-val" style="color: ${gates.length && gateData.total_active === gateData.total_configured ? '#00FF66' : '#FFAA00'}">${activeGates}</div>
+            <div class="tile-sub">До ликвидации: ${dashData?.risk?.liquidation_protection_buffer ?? '—'}</div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-label">INSTITUTIONAL DEFENSE GATES</div>
-          ${gatesHtml}
+          <div class="card-label">СОСТОЯНИЕ МОДУЛЕЙ</div>
+          ${gatesHtml || 'Нет данных'}
         </div>
       `;
+      if (lastError) document.getElementById('errorText').textContent = lastError;
     }
 
     // --- POSITIONS ---
@@ -449,10 +447,7 @@
         area.innerHTML = `
           <div class="card" style="text-align: center; padding: 40px 20px;">
             <div style="font-size: 40px; margin-bottom: 12px;">🛡️</div>
-            <div style="font-size: 16px; font-weight: 800;">100% CAPITAL IN SAFE USDT</div>
-            <div style="font-size: 12px; color: #657088; margin-top: 8px; line-height: 1.5;">
-              Hurst noise veto active ($H &lt; 0.52). System is standing flat waiting for high-conviction sniper setup (>= 75%).
-            </div>
+            <div style="font-size: 16px; font-weight: 800;">${posData ? 'ОТКРЫТЫХ ПОЗИЦИЙ НЕТ' : 'НЕТ ДАННЫХ'}</div>
           </div>
         `;
         return;
@@ -477,29 +472,13 @@
             </div>
             <div>
               <div class="pos-label">MARK</div>
-              <div class="pos-val">$${Number(p.mark_price).toLocaleString()}</div>
+              <div class="pos-val">${known(p.mark_price) ? '$' + Number(p.mark_price).toLocaleString() : '—'}</div>
             </div>
             <div>
               <div class="pos-label">PNL</div>
-              <div class="pos-val" style="color: ${p.unrealized_pnl >= 0 ? '#00FF66' : '#FF3366'}">
-                ${p.unrealized_pnl >= 0 ? '+' : ''}$${Number(p.unrealized_pnl).toFixed(2)} (${Number(p.pnl_pct).toFixed(2)}%)
+              <div class="pos-val" style="color: ${pnlColorOf(p.unrealized_pnl)}">
+                ${usd(p.unrealized_pnl, true)} (${pct(p.pnl_pct)})
               </div>
-            </div>
-          </div>
-
-          <div class="trailing-box">
-            <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 800;">
-              <span style="color: #657088;">4-TIER TRAILING STOP</span>
-              <span style="color: #00FF66;">${p.trailing?.label || 'Monitoring'}</span>
-            </div>
-            <div class="prog-bg">
-              <div class="prog-fill" style="width: ${((p.trailing?.tier || 1) / 4) * 100}%"></div>
-            </div>
-            <div class="tiers-row">
-              <span class="${(p.trailing?.tier || 0) >= 1 ? 'tier-active' : ''}">T1: Protect</span>
-              <span class="${(p.trailing?.tier || 0) >= 2 ? 'tier-active' : ''}">T2: Breakeven</span>
-              <span class="${(p.trailing?.tier || 0) >= 3 ? 'tier-active' : ''}">T3: Lock +1.5%</span>
-              <span class="${(p.trailing?.tier || 0) >= 4 ? 'tier-active' : ''}">T4: TP Run</span>
             </div>
           </div>
         </div>
@@ -510,6 +489,10 @@
     function renderSignals() {
       const signals = sigData?.signals || [];
       const area = document.getElementById('contentArea');
+      if (signals.length === 0) {
+        area.innerHTML = `<div class="card">${sigData ? 'Сигналов пока нет' : 'Нет данных'}</div>`;
+        return;
+      }
       area.innerHTML = signals.map(s => `
         <div class="sig-card">
           <div class="sig-top">
@@ -1073,7 +1056,7 @@
           <div style="font-size: 20px; font-weight: 900; color: #FFF; margin-bottom: 12px;">ЭКСТРЕННЫЙ РУБИЛЬНИК (KILL SWITCH)</div>
           
           <div class="warning-box">
-            <b>ВНИМАНИЕ!</b> Это действие мгновенно отправляет биржевые Market-ордера на закрытие всех открытых позиций (BTC, ETH, SOL), удаляет все защитные алгоритмические ордера (Take-Profit и Trailing Stop) и останавливает активный торговый демон.
+            <b>ВНИМАНИЕ!</b> Это действие мгновенно отправляет биржевые Market-ордера на закрытие всех открытых позиций на Binance и отменяет ордера BTC, ETH, SOL. Торговый демон он не останавливает, paper-сделки не трогает.
           </div>
 
           <div style="font-size: 12px; color: #8A92A6; margin-bottom: 8px;">
@@ -1098,8 +1081,8 @@
     async function executeKillSwitch() {
       if (!confirm('ТЫ ТОЧНО УВЕРЕН? Все открытые позиции будут закрыты по рынку, а капитал переведен в USDT.')) return;
       try {
-        const res = await apiFetch('/positions/kill-switch', 'POST', { confirmation: 'KILL' });
-        alert(res.message || 'Экстренное закрытие выполнено.');
+        const res = await apiFetch('/emergency/kill', 'POST', { confirmation_code: 'KILL-MABUY' });
+        alert(res.message);
         initApp();
       } catch (err) {
         alert('Ошибка выполнения рубильника: ' + err.message);
@@ -1115,6 +1098,7 @@
           apiFetch('/positions'),
           apiFetch('/signals')
         ]);
+        lastError = d.status === 'rejected' ? d.reason.message : null;
         if (d.status === 'fulfilled' && d.value && d.value.status === 'success') dashData = d.value;
         if (g.status === 'fulfilled' && g.value && g.value.gates) gateData = g.value;
         if (p.status === 'fulfilled' && p.value && p.value.positions) posData = p.value;

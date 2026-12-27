@@ -24,7 +24,8 @@ class TestTelegramBotIntegration(unittest.TestCase):
 
     def test_free_tier_asset_guard_in_predict(self):
         msg_btc, chart_path = self.bot.handle_predict(self.user_id, "BTC")
-        self.assertTrue("MaBuy" in msg_btc or "BTC" in msg_btc)
+        # Without trained weights the bot has to say so instead of showing a forecast.
+        self.assertTrue("MaBuy" in msg_btc or "BTC" in msg_btc or "gbdt_model.pkl" in msg_btc)
 
         msg_sol, chart_sol = self.bot.handle_predict(self.user_id, "SOL")
         self.assertTrue(len(msg_sol) > 0)

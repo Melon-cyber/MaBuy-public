@@ -31,7 +31,7 @@ flowchart LR
     RISK --> SIG
     SIG --> BOT["Telegram bot<br/>scripts/launch_aiogram_bot.py"]
     SIG --> API["FastAPI backend<br/>src/presentation/api/main.py"]
-    SIG -.-> DAEMON["Trading daemon<br/>scripts/auto_trader_daemon.py<br/>(does not import: 3 missing modules)"]
+    SIG --> DAEMON["Trading daemon<br/>scripts/auto_trader_daemon.py<br/>(paper trades by default)"]
     DAEMON -.-> EXEC["Order execution on Binance futures<br/>src/infrastructure/execution<br/>(real orders off by default)"]
     BOT --> LLM["LLM assistant<br/>src/infrastructure/llm"]
     API --> DB[("SQLite<br/>src/infrastructure/persistence")]
@@ -123,15 +123,17 @@ python src/native/parity/check_parity.py --bench
 
 `HurstRegimeService.calculate_hurst_rs` and `HurstRegimeDetector.calculate_hurst_from_prices` automatically use the compiled Rust `cdylib` when present and fall back transparently to pure Python if the shared library is missing or `MABUY_DISABLE_RUST=1` is set. For `OrderFlowImbalanceService.calculate_obi`, typical 20-level Python `list[list]` snapshots remain in pure Python (marshaling 20 rows across `ctypes` is slower than Python), while 2D `np.ndarray` inputs and high-frequency batched L2 + incremental OFI updates (`NativeMicrostructureSession.apply_l2_batch`) run in Rust.
 
-Test status of this snapshot (Windows, Python 3.13, 18 November 2026):
-- **345 passed, 13 failed** out of 358 collected tests;
-- one more test module cannot be imported (see below).
+Test status (Linux, Python 3.13, 26 December 2026, on a machine with no access to Binance and no trained weights):
+- **428 passed, 25 failed** out of 453 collected tests.
 
-The 13 failures already existed before this public snapshot was made. They are in the v4 ensemble engine, the API prediction endpoints, a mobile-gateway endpoint and the Telegram formatter tests.
+With synthetic candles, synthetic GBDT weights and a compiled Rust core, 21 of those 25 pass. The other 4 need the PyTorch weights, the `edge_tts` package, news feeds, and a film catalog that is not in the repository. This shows that the code runs, not that the models are any good.
 
 Known gaps:
 - The owner/admin Telegram ID is a placeholder (`100000001`) throughout the code. Set your own.
-- `scripts/auto_trader_daemon.py` imports three modules that were never committed: `execution_shortfall_benchmarker`, `microstructure_ensemble` and `research_exploration_sleeve`. As a result, neither the daemon nor `tests/unit/telegram/test_dynamic_signal_card.py` can be imported.
+- **Trained weights are not in the repository.** Without `models/gbdt_model.pkl` and `models/feature_names.pkl` the bot, the API and the daemon report that weights are missing and give no forecast.
+- `execution_shortfall_benchmarker`, `microstructure_ensemble` and `research_exploration_sleeve` were never committed. The versions here were rewritten from the way the daemon calls them, and their thresholds are engineering defaults that were not calibrated on data.
+- The real-order path has been tested only against a mocked exchange.
+- The portfolio optimizer and the DCA simulator use built-in return assumptions, not forecasts.
 - Several components call external services (Binance, Telegram, LLM APIs) and need your own credentials.
 
 ## How it was built

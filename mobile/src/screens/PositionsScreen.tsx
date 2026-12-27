@@ -8,7 +8,8 @@ import {
   ActivityIndicator
 } from 'react-native';
 import { mobileClient } from '../api/client';
-import { PositionsResponse, PositionItem } from '../types';
+import { PositionsResponse } from '../types';
+import { formatPercent, formatPrice, formatUsd } from '../format';
 
 export const PositionsScreen: React.FC = () => {
   const [data, setData] = useState<PositionsResponse | null>(null);
@@ -42,7 +43,7 @@ export const PositionsScreen: React.FC = () => {
     return (
       <View style={styles.centerContainer}>
         <ActivityIndicator size="large" color="#00FF66" />
-        <Text style={styles.loadingText}>Reading Live Exchange Positions...</Text>
+        <Text style={styles.loadingText}>Loading positions...</Text>
       </View>
     );
   }
@@ -55,23 +56,22 @@ export const PositionsScreen: React.FC = () => {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#00FF66" />}
     >
       <View style={styles.headerRow}>
-        <Text style={styles.screenTitle}>LIVE POSITIONS & RISK ESCORT</Text>
+        <Text style={styles.screenTitle}>OPEN POSITIONS</Text>
         <Text style={styles.openCountBadge}>{positions.length} ACTIVE</Text>
       </View>
 
       {positions.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyIcon}>🛡️</Text>
-          <Text style={styles.emptyTitle}>ALL CAPITAL IN 100% USDT</Text>
+          <Text style={styles.emptyTitle}>{data ? 'NO OPEN POSITIONS' : 'NO DATA'}</Text>
           <Text style={styles.emptySubtitle}>
-            Hurst noise veto active ($H &lt; 0.52) or awaiting high-conviction sniper setup (>= 75% confidence).
-            No capital at risk.
+            {data ? 'The daemon has no open positions right now.' : 'The server did not answer, so positions are unknown.'}
           </Text>
         </View>
       ) : (
         positions.map((p) => {
           const isLong = p.side === 'LONG';
-          const pnlColor = p.unrealized_pnl >= 0 ? '#00FF66' : '#FF3366';
+          const pnlColor = p.unrealized_pnl === null ? '#8A92A6' : p.unrealized_pnl >= 0 ? '#00FF66' : '#FF3366';
 
           return (
             <View key={p.position_id} style={styles.posCard}>
@@ -81,7 +81,7 @@ export const PositionsScreen: React.FC = () => {
                   <Text style={styles.posSymbol}>{p.symbol}</Text>
                   <View style={[styles.sideBadge, { backgroundColor: isLong ? 'rgba(0, 255, 102, 0.15)' : 'rgba(255, 51, 102, 0.15)' }]}>
                     <Text style={[styles.sideText, { color: isLong ? '#00FF66' : '#FF3366' }]}>
-                      {p.side} {p.leverage}X
+                      {p.side} {p.leverage === null ? '' : `${p.leverage}X`}
                     </Text>
                   </View>
                 </View>
@@ -92,47 +92,27 @@ export const PositionsScreen: React.FC = () => {
               <View style={styles.priceGrid}>
                 <View style={styles.priceCol}>
                   <Text style={styles.priceLabel}>ENTRY PRICE</Text>
-                  <Text style={styles.priceVal}>${p.entry_price.toLocaleString()}</Text>
+                  <Text style={styles.priceVal}>{formatPrice(p.entry_price)}</Text>
                 </View>
                 <View style={styles.priceCol}>
                   <Text style={styles.priceLabel}>MARK PRICE</Text>
-                  <Text style={styles.priceVal}>${p.mark_price.toLocaleString()}</Text>
+                  <Text style={styles.priceVal}>{formatPrice(p.mark_price)}</Text>
                 </View>
                 <View style={styles.priceCol}>
                   <Text style={styles.priceLabel}>UNREALIZED PNL</Text>
                   <Text style={[styles.priceVal, { color: pnlColor, fontWeight: '900' }]}>
-                    {p.unrealized_pnl >= 0 ? '+' : ''}${p.unrealized_pnl.toFixed(2)} ({p.pnl_pct.toFixed(2)}%)
+                    {formatUsd(p.unrealized_pnl)} ({formatPercent(p.pnl_pct, 2)})
                   </Text>
-                </View>
-              </View>
-
-              {/* 4-Tier Dynamic Trailing Progress */}
-              <View style={styles.trailingContainer}>
-                <View style={styles.trailingHeader}>
-                  <Text style={styles.trailingTitle}>4-TIER TRAILING STOP</Text>
-                  <Text style={styles.trailingLabelBadge}>{p.trailing.label}</Text>
-                </View>
-
-                {/* Progress bar with 4 stages */}
-                <View style={styles.progressBarBg}>
-                  <View style={[styles.progressBarFill, { width: `${Math.min(100, (p.trailing.tier / 4) * 100)}%` }]} />
-                </View>
-
-                <View style={styles.tiersRow}>
-                  <Text style={[styles.tierNum, p.trailing.tier >= 1 && styles.activeTier]}>T1: Protect</Text>
-                  <Text style={[styles.tierNum, p.trailing.tier >= 2 && styles.activeTier]}>T2: Breakeven</Text>
-                  <Text style={[styles.tierNum, p.trailing.tier >= 3 && styles.activeTier]}>T3: Lock +1.5%</Text>
-                  <Text style={[styles.tierNum, p.trailing.tier >= 4 && styles.activeTier]}>T4: TP Run</Text>
                 </View>
               </View>
 
               {/* Liquidation Buffer */}
               <View style={styles.liqFooter}>
                 <Text style={styles.liqText}>
-                  Liquidation: <Text style={styles.liqVal}>${p.liquidation_price.toLocaleString()}</Text>
+                  Liquidation: <Text style={styles.liqVal}>{formatPrice(p.liquidation_price)}</Text>
                 </Text>
                 <View style={styles.liqBadge}>
-                  <Text style={styles.liqBadgeText}>Buffer: {p.liquidation_distance_pct}% (SAFE)</Text>
+                  <Text style={styles.liqBadgeText}>Distance: {formatPercent(p.liquidation_distance_pct, 1)}</Text>
                 </View>
               </View>
             </View>
@@ -269,50 +249,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#DCE1EB',
     fontWeight: '700',
-  },
-  trailingContainer: {
-    marginTop: 12,
-    backgroundColor: '#0C0E17',
-    padding: 12,
-    borderRadius: 10,
-  },
-  trailingHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  trailingTitle: {
-    color: '#657088',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  trailingLabelBadge: {
-    color: '#00FF66',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  progressBarBg: {
-    height: 6,
-    backgroundColor: '#1E2536',
-    borderRadius: 3,
-    overflow: 'hidden',
-    marginBottom: 6,
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: '#00FF66',
-  },
-  tiersRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  tierNum: {
-    fontSize: 9,
-    color: '#4B556D',
-    fontWeight: '700',
-  },
-  activeTier: {
-    color: '#00FF66',
   },
   liqFooter: {
     flexDirection: 'row',

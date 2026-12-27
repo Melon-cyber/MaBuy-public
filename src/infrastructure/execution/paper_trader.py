@@ -26,6 +26,15 @@ from src.domain.services.continuous_trailing_stop_engine import (
 logger = logging.getLogger(__name__)
 
 
+def _hurst_value(raw: Any, default: float = 0.50) -> float:
+    """Accepts a plain number or a HurstAnalysisResult."""
+    value = getattr(raw, "hurst_exponent", raw)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 class PaperTrader:
     # Institutional Constants
     FEE_SLIPPAGE_ROUNDTRIP: float = 0.0012  # 0.12% roundtrip taker/maker fee & slippage
@@ -44,6 +53,11 @@ class PaperTrader:
     TIER3_TRIGGER_PCT: float = 2.5  # +2.5% move triggers Tier 3
     TIER3_LOCK_PCT: float = 1.5     # Locks +1.5% profit
     TIER4_TRIGGER_PCT: float = 3.2  # +3.2% move triggers immediate Market TP Capture
+
+    # The daemon builds a new PaperTrader every few seconds, so trailing stops live on the class:
+    # kept on the instance they would restart from the current price each time and never tighten.
+    _trailing_engine = ContinuousTrailingStopEngine(exchange_update_threshold=0.0015)
+    _trailing_states: Dict[tuple, TrailingState] = {}
 
     def __init__(
         self,
@@ -73,9 +87,9 @@ class PaperTrader:
         """
         clean_sym = symbol.upper().replace("/USDT:USDT", "").replace(":USDT", "").replace("/USDT", "").replace("USDT", "").strip()
         try:
-            df = self.fetcher.fetch_ohlcv(clean_sym, timeframe=timeframe, limit=30)
+            df = self.fetcher.fetch_ohlcv(clean_sym, timeframe=timeframe, limit=30, require_fresh=True)
             if df is None or len(df) < 14:
-                df = self.fetcher.fetch_ohlcv(clean_sym, timeframe="15m", limit=30)
+                df = self.fetcher.fetch_ohlcv(clean_sym, timeframe="15m", limit=30, require_fresh=True)
 
             if df is not None and not df.empty:
                 current_price = float(df["close"].iloc[-1])
@@ -204,7 +218,9 @@ class PaperTrader:
 
             if approved_notional_usd is not None and approved_notional_usd > 0:
                 notional_value = float(approved_notional_usd)
-                margin_to_use = float(approved_margin_usd) if (approved_margin_usd is not None and approved_margin_usd > 0) else (notional_value / safe_leverage)
+                # Only the margin is stored and PnL is computed at safe_leverage, so the margin has to
+                # match that leverage. approved_margin_usd may assume another one and is not used.
+                margin_to_use = notional_value / safe_leverage
                 sl_distance_pct = sizing["sl_distance_pct"]
                 logger.info(f"🛡 [PAPER RISK KERNEL SIZING] Approved Notional: ${notional_value:.2f} | Margin: ${margin_to_use:.2f}")
             else:
@@ -245,7 +261,7 @@ class PaperTrader:
             logger.info(
                 f"🟢 [VIRTUAL TRADE OPENED] {dir_clean} {clean_sym} @ ${current_price:,.2f} "
                 f"| Margin: ${margin_to_use:.2f} ({safe_leverage}x -> ${notional_value:.2f}) "
-                f"| SL: ${stop_loss_price:,.2f} (-{sl_distance_pct*100:.2f}%) | TP: ${take_profit_price:,.2f} (+{self.TIER4_TRIGGER_PCT}%)"
+                f"| SL: ${stop_loss_price:,.2f} (-{sl_distance_pct*100:.2f}%) | TP: ${take_profit_price:,.2f} (+{tp_target_pct:.1f}%)"
             )
 
             return {
@@ -265,7 +281,45 @@ class PaperTrader:
             logger.error(f"Paper trading execution failed for {symbol}: {e}", exc_info=True)
             return None
 
-    def update_open_trades(self, hurst_values: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
+    def _trailing_state(
+        self,
+        trade_id: int,
+        symbol: str,
+        is_long: bool,
+        entry_price: float,
+        sl_distance_pct: float,
+        peak_pnl_pct: float,
+        current_price: float,
+        atr_pct: float,
+        k_sigma: float,
+    ) -> TrailingState:
+        """Returns the trade's trailing stop, rebuilding it from the stored peak after a restart."""
+        key = (str(getattr(self.tracker, "db_path", id(self.tracker))), trade_id)
+        state = self._trailing_states.get(key)
+        if state is not None:
+            return state
+
+        side = 1 if is_long else -1
+        peak_price = entry_price * (1.0 + side * peak_pnl_pct / 100.0)
+        peak_price = max(peak_price, current_price) if is_long else min(peak_price, current_price)
+        state = TrailingState(
+            symbol=symbol,
+            side=side,
+            entry_px=entry_price,
+            current_sl_px=entry_price * (1.0 - side * sl_distance_pct),
+            peak_px=peak_price,
+            d_min=0.012,
+            k_sigma=k_sigma,
+        )
+        self._trailing_engine.check_breakeven_lock(state, mark_price=peak_price, fee_buffer=0.0015)
+        self._trailing_engine.update_stop(state=state, mark_price=peak_price, atr_norm=atr_pct)
+        self._trailing_states[key] = state
+        return state
+
+    def _forget_trailing_state(self, trade_id: int) -> None:
+        self._trailing_states.pop((str(getattr(self.tracker, "db_path", id(self.tracker))), trade_id), None)
+
+    def update_open_trades(self, hurst_values: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
         Scans all open paper trades and applies the institutional 4-tier profit lock
         and noise-resistant ATR stop loss.
@@ -324,30 +378,22 @@ class PaperTrader:
                 close_reason = ""
 
                 # Check Hurst Exponent to allow strong trend winners (H > 0.55) to run toward +4.2%
-                h_val = (hurst_values or {}).get(symbol, 0.50)
+                h_val = _hurst_value((hurst_values or {}).get(symbol, 0.50))
                 is_strong_trend = (h_val > 0.55)
                 tp_cap_pct = 4.2 if is_strong_trend else self.TIER4_TRIGGER_PCT
 
                 # ── Astra Continuous Volatility-Anchored Trailing Stop & Hard Stop ──
-                import time
-                if not hasattr(self, "_trailing_engine"):
-                    self._trailing_engine = ContinuousTrailingStopEngine(exchange_update_threshold=0.0015)
-                    self._trailing_states = {}
-
-                trade_key = f"{symbol}_{trade_id}"
-                if trade_key not in self._trailing_states:
-                    self._trailing_states[trade_key] = TrailingState(
-                        symbol=symbol,
-                        side=1 if is_long else -1,
-                        entry_px=entry_price,
-                        current_sl_px=entry_price * (1.0 - sl_distance_pct) if is_long else entry_price * (1.0 + sl_distance_pct),
-                        peak_px=current_price,
-                        d_min=0.012,
-                        k_sigma=2.2 if is_strong_trend else 1.8,
-                        updated_at_ts=time.time()
-                    )
-
-                state = self._trailing_states[trade_key]
+                state = self._trailing_state(
+                    trade_id=trade_id,
+                    symbol=symbol,
+                    is_long=is_long,
+                    entry_price=entry_price,
+                    sl_distance_pct=sl_distance_pct,
+                    peak_pnl_pct=peak_pnl_pct,
+                    current_price=current_price,
+                    atr_pct=atr_pct,
+                    k_sigma=2.2 if is_strong_trend else 1.8,
+                )
                 self._trailing_engine.check_breakeven_lock(state, mark_price=current_price, fee_buffer=0.0015)
                 current_sl, _, trail_reason = self._trailing_engine.update_stop(
                     state=state,
@@ -364,6 +410,7 @@ class PaperTrader:
 
                 if should_close:
                     self.tracker.close_paper_trade(trade_id, current_price, pnl_net)
+                    self._forget_trailing_state(trade_id)
                     self.tracker.update_virtual_balance(self.user_id, pnl_net)
 
                     # Synchronize with signal_log
@@ -390,7 +437,9 @@ class PaperTrader:
                         "trade_id": trade_id,
                         "symbol": symbol,
                         "direction": direction,
+                        "entry_price": entry_price,
                         "exit_price": current_price,
+                        "amount": notional / entry_price,
                         "pnl_usd": pnl_net,
                         "pnl_pct": pnl_pct,
                         "reason": close_reason,
@@ -432,7 +481,8 @@ class PaperTrader:
 
         current_price, _ = self._get_price_and_atr(clean_sym)
         if current_price <= 0.0:
-            current_price = entry_price
+            logger.error(f"No fresh price for {clean_sym}: the paper position stays open.")
+            return None
 
         price_diff_pct = (current_price - entry_price) / entry_price
         if direction.upper() in ('BEARISH', 'SHORT', 'SELL'):
@@ -444,6 +494,7 @@ class PaperTrader:
         pnl = pnl_gross - fees_and_slippage
 
         self.tracker.close_paper_trade(trade_id, current_price, pnl)
+        self._forget_trailing_state(trade_id)
         self.tracker.update_virtual_balance(self.user_id, pnl)
 
         if self.signal_logger:

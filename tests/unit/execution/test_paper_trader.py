@@ -2,6 +2,7 @@ import os
 import sys
 import uuid
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import pandas as pd
 import numpy as np
@@ -118,6 +119,46 @@ class TestPaperTraderATRStops(unittest.TestCase):
             self.trader.update_open_trades()
             open_trades = self.tracker.get_open_paper_trades(self.user_id)
             self.assertEqual(len(open_trades), 0)
+
+    @staticmethod
+    def _candles(price):
+        return pd.DataFrame({"high": [price * 1.005] * 20, "low": [price * 0.995] * 20, "close": [price] * 20})
+
+    def _open_long(self, price=50000.0):
+        with patch.object(self.trader.fetcher, "fetch_ohlcv", return_value=self._candles(price)):
+            self.assertIsNotNone(self.trader.execute_trade("BTC", "BULLISH"))
+
+    def test_stop_works_when_the_daemon_passes_hurst_objects(self):
+        """The daemon passes HurstAnalysisResult objects; comparing them with a number broke every stop."""
+        self._open_long()
+        hurst = SimpleNamespace(hurst_exponent=0.62)
+        with patch.object(self.trader.fetcher, "fetch_ohlcv", return_value=self._candles(40000.0)):
+            closed = self.trader.update_open_trades(hurst_values={"BTC": hurst})
+        self.assertEqual(len(closed), 1)
+        self.assertLess(closed[0]["pnl_usd"], 0.0)
+
+    def test_trailing_stop_survives_a_new_trader_instance(self):
+        """The daemon builds a new PaperTrader on every check: the peak must not be forgotten."""
+        self._open_long()
+        for forget in (False, True):  # True = the whole process was restarted
+            if forget:
+                PaperTrader._trailing_states.clear()
+            other = PaperTrader(user_id=self.user_id, tracker=self.tracker)
+            with patch.object(other.fetcher, "fetch_ohlcv", return_value=self._candles(51200.0)):
+                self.assertEqual(other.update_open_trades(), [])
+        PaperTrader._trailing_states.clear()
+        last = PaperTrader(user_id=self.user_id, tracker=self.tracker)
+        with patch.object(last.fetcher, "fetch_ohlcv", return_value=self._candles(50050.0)):
+            closed = last.update_open_trades()
+        self.assertEqual(len(closed), 1, "the stop had already moved above the entry price")
+
+    def test_no_price_means_the_position_stays_open(self):
+        """Without a fresh price there is no honest exit price, so nothing is closed."""
+        self._open_long()
+        with patch.object(self.trader.fetcher, "fetch_ohlcv", side_effect=RuntimeError("offline")):
+            self.assertIsNone(self.trader.close_position_early("BTC"))
+            self.assertEqual(self.trader.update_open_trades(), [])
+        self.assertEqual(len(self.tracker.get_open_paper_trades(self.user_id)), 1)
 
 
 if __name__ == "__main__":

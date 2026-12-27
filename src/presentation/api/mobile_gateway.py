@@ -5,7 +5,7 @@ Implements secure REST endpoints and sub-50ms WebSocket streaming for the Mobile
 """
 
 import os
-import sys
+import hmac
 import time
 import json
 import asyncio
@@ -21,30 +21,47 @@ from fastapi import APIRouter, HTTPException, Depends, Header, Query, WebSocket,
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
+from src.infrastructure.execution.binance_trader import real_trading_enabled
+from src.presentation.api.account_state import (
+    get_account_state,
+    get_circuit_breaker,
+    get_daemon_status,
+    get_funding,
+    get_hurst,
+    get_return_correlation,
+    resolve_db_path,
+)
+
 logger = logging.getLogger("MaBuyMobileGateway")
 
 mobile_router = APIRouter()
 security = HTTPBearer(auto_error=False)
 
-# Mobile Secret Token from environment or development default
-DEFAULT_MOBILE_TOKEN = os.getenv("MABUY_MOBILE_AUTH_TOKEN", "mabuy-dev-token")
+# Values once published in this repository. Anyone can read them, so they protect nothing.
+PUBLICLY_KNOWN_TOKENS = ("mabuy-dev-token", "generate_a_random_32_character_hex_secret_here")
 
 def get_configured_mobile_token() -> str:
-    return os.getenv("MABUY_MOBILE_AUTH_TOKEN", DEFAULT_MOBILE_TOKEN)
+    """The token has no default: this API shows the balance and can close real positions."""
+    token = os.getenv("MABUY_MOBILE_AUTH_TOKEN", "").strip()
+    return "" if token in PUBLICLY_KNOWN_TOKENS else token
+
+def is_valid_mobile_token(token: Optional[str]) -> bool:
+    configured = get_configured_mobile_token()
+    return bool(configured and token) and hmac.compare_digest(token.encode(), configured.encode())
 
 def verify_mobile_auth(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     x_mobile_token: Optional[str] = Header(None, alias="X-Mobile-Token")
 ) -> bool:
     """Validate incoming bearer token or custom header."""
-    token = None
-    if credentials and credentials.credentials:
-        token = credentials.credentials
-    elif x_mobile_token:
-        token = x_mobile_token
+    if not get_configured_mobile_token():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Mobile API is disabled: set MABUY_MOBILE_AUTH_TOKEN on the server."
+        )
 
-    configured = get_configured_mobile_token()
-    if not token or token != configured:
+    token = credentials.credentials if credentials and credentials.credentials else x_mobile_token
+    if not is_valid_mobile_token(token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing mobile authorization token.",
@@ -63,119 +80,47 @@ class EmergencyKillRequest(BaseModel):
 
 # --- Helper State Resolvers ---
 
-def _resolve_db_path() -> str:
-    candidates = [
-        "/root/mabuy2/data/mabuy_prod.db",
-        "data/mabuy_prod.db",
-        os.path.join(os.getcwd(), "data", "mabuy_prod.db"),
+def _risk_level(margin_ratio: Optional[float]) -> Optional[str]:
+    if margin_ratio is None:
+        return None
+    return "NORMAL" if margin_ratio < 0.30 else "ELEVATED"
+
+def _build_gates() -> List[Dict[str, Any]]:
+    """Gate states taken from the daemon heartbeat. Without a running daemon nothing is reported as active."""
+    daemon = get_daemon_status()
+    feeds = daemon["feeds_online"]
+
+    def feed(venue: str) -> str:
+        return "ONLINE" if feeds.get(venue) else "OFFLINE"
+
+    running = "ACTIVE" if daemon["alive"] else "OFFLINE"
+    router = "OFFLINE" if not daemon["alive"] else ("ACTIVE" if daemon["mode"] == "LIVE" else "STANDBY")
+    return [
+        {"id": "gate_binance", "name": "Binance USD-M Feed", "status": feed("binance"), "mode": "PRIMARY_VENUE"},
+        {"id": "gate_bybit", "name": "Bybit Linear Feed", "status": feed("bybit"), "mode": "CANARY_SHADOW"},
+        {"id": "gate_okx", "name": "OKX Swap Feed", "status": feed("okx"), "mode": "CANARY_SHADOW"},
+        {"id": "gate_risk_kernel", "name": "Portfolio Risk Kernel", "status": running, "mode": "ENFORCING"},
+        {"id": "gate_sor", "name": "Smart Order Router", "status": router, "details": "Used for real orders only", "mode": "REAL_ORDERS"},
+        {"id": "gate_statarb", "name": "SOL/BTC Statistical Arbitrage", "status": running, "details": "Observation only, opens no trades", "mode": "SHADOW"},
+        {"id": "gate_cecl", "name": "Cross-Exchange Confirmation", "status": running, "mode": os.getenv("CROSS_EXCHANGE_MODE", "SHADOW").upper()},
     ]
-    for c in candidates:
-        if os.path.exists(c):
-            return c
-    return "data/mabuy_prod.db"
 
-def _resolve_binance_state() -> Dict[str, Any]:
-    """Queries live Binance Futures account state via ccxt or fallback."""
-    api_key = os.getenv("BINANCE_API_KEY")
-    secret = os.getenv("BINANCE_API_SECRET")
-    
-    if api_key and secret:
-        try:
-            import ccxt
-            exchange = ccxt.binanceusdm({
-                "apiKey": api_key,
-                "secret": secret,
-                "enableRateLimit": True,
-                "options": {"defaultType": "future", "adjustForTimeDifference": True}
-            })
-            bal = exchange.fetch_balance()
-            eq = float(bal.get("total", {}).get("USDT", 40.20))
-            free = float(bal.get("free", {}).get("USDT", 40.00))
-            
-            positions = bal.get("info", {}).get("positions", [])
-            active_pos = []
-            for p in positions:
-                amt = float(p.get("positionAmt", 0.0))
-                if abs(amt) > 0:
-                    entry = float(p.get("entryPrice", 0.0))
-                    mark = float(p.get("markPrice", entry))
-                    upnl = float(p.get("unrealizedProfit", 0.0))
-                    liq = float(p.get("liquidationPrice", 0.0) or 0.0)
-                    side = "LONG" if amt > 0 else "SHORT"
-                    
-                    # Compute liquidation distance %
-                    liq_dist_pct = 0.0
-                    if liq > 0 and mark > 0:
-                        liq_dist_pct = abs(mark - liq) / mark * 100.0
-                    
-                    # 4-Tier Trailing stop estimation
-                    move_pct = (mark - entry) / entry * 100.0 if side == "LONG" else (entry - mark) / entry * 100.0
-                    tier = 1
-                    tier_label = "Tier 1 (Protected / Armed)"
-                    if move_pct >= 2.5:
-                        tier = 4
-                        tier_label = "Tier 4 (Aggressive Profit Lock)"
-                    elif move_pct >= 1.8:
-                        tier = 3
-                        tier_label = "Tier 3 (Profit Lock +1.5%)"
-                    elif move_pct >= 1.0:
-                        tier = 2
-                        tier_label = "Tier 2 (Breakeven Locked)"
-                        
-                    active_pos.append({
-                        "position_id": f"pos_{p.get('symbol', 'BTCUSDT').lower()}",
-                        "exchange": "BINANCE",
-                        "symbol": p.get("symbol", "").replace("/USDT:USDT", "USDT"),
-                        "side": side,
-                        "size": abs(amt),
-                        "entry_price": entry,
-                        "mark_price": mark,
-                        "unrealized_pnl": round(upnl, 4),
-                        "pnl_pct": round(move_pct, 2),
-                        "leverage": int(p.get("leverage", 3)),
-                        "liquidation_price": liq,
-                        "liquidation_distance_pct": round(liq_dist_pct, 1),
-                        "trailing": {
-                            "tier": tier,
-                            "label": tier_label,
-                            "move_pct": round(move_pct, 2),
-                            "stop_price": round(entry * 0.982 if side == "LONG" else entry * 1.018, 2)
-                        }
-                    })
-            return {
-                "equity": round(eq, 2),
-                "balance": round(bal.get("total", {}).get("USDT", eq), 2),
-                "free_margin": round(free, 2),
-                "margin_ratio": round((eq - free) / eq if eq > 0 else 0.0, 3),
-                "positions": active_pos,
-                "source": "BINANCE_REST_LIVE"
-            }
-        except Exception as e:
-            logger.warning(f"Mobile gateway live Binance query failed: {e}")
-
-    return {
-        "equity": 40.20,
-        "balance": 40.20,
-        "free_margin": 40.91,
-        "margin_ratio": 0.05,
-        "positions": [],
-        "source": "STANDBY_CACHE"
-    }
+def _count_active(gates: List[Dict[str, Any]]) -> int:
+    return sum(g["status"] in ("ONLINE", "ACTIVE") for g in gates)
 
 # --- REST Endpoints ---
 
 @mobile_router.get("/dashboard", tags=["Mobile Gateway"])
 def get_mobile_dashboard(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any]:
     """Executive Cockpit summary endpoint for MaBuy mobile client."""
-    db_path = _resolve_db_path()
-    binance = _resolve_binance_state()
+    db_path = resolve_db_path()
+    account = get_account_state()
     
     # Calculate PnL stats from SQLite
     total_closed = 0
     wins = 0
-    losses = 0
-    daily_pnl = 0.0
-    total_pnl = 0.0
+    daily_pnl = None
+    total_pnl = None
     
     try:
         if os.path.exists(db_path):
@@ -186,7 +131,6 @@ def get_mobile_dashboard(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any
                 SELECT 
                     COUNT(*) as total,
                     SUM(CASE WHEN pnl_usd > 0 THEN 1 ELSE 0 END) as wins,
-                    SUM(CASE WHEN pnl_usd < 0 THEN 1 ELSE 0 END) as losses,
                     SUM(COALESCE(pnl_usd, 0.0)) as net_pnl
                 FROM signal_log
                 WHERE status = 'CLOSED'
@@ -195,97 +139,98 @@ def get_mobile_dashboard(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any
             if row:
                 total_closed = row["total"] or 0
                 wins = row["wins"] or 0
-                losses = row["losses"] or 0
                 total_pnl = float(row["net_pnl"] or 0.0)
                 
-            # Recent 24h PnL
+            # signal_log stores no closing time, so the paper account uses its own trade table
             cur.execute("""
-                SELECT SUM(COALESCE(pnl_usd, 0.0)) as pnl_24h
-                FROM signal_log
-                WHERE status = 'CLOSED' AND created_at >= datetime('now', '-24 hours')
+                SELECT COALESCE(SUM(pnl_usd), 0.0) FROM paper_trades
+                WHERE status = 'CLOSED' AND closed_at >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-24 hours')
+            """ if account["source"] == "PAPER" else """
+                SELECT COALESCE(SUM(pnl_usd), 0.0) FROM signal_log
+                WHERE status = 'CLOSED' AND created_at >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-24 hours')
             """)
-            row_24 = cur.fetchone()
-            if row_24 and row_24["pnl_24h"] is not None:
-                daily_pnl = float(row_24["pnl_24h"])
+            daily_pnl = float(cur.fetchone()[0])
             conn.close()
     except Exception as e:
         logger.warning(f"Error reading SQLite stats in mobile dashboard: {e}")
 
-    win_rate = (wins / total_closed * 100.0) if total_closed > 0 else 0.0
-    unrealized = sum(p["unrealized_pnl"] for p in binance["positions"])
+    positions = account["positions"]
+    equity = account["equity"]
+    pnls = [p["unrealized_pnl"] for p in positions]
+    unrealized = round(sum(pnls), 2) if equity is not None and None not in pnls else None
+    notional = sum(p["size"] * (p["mark_price"] or p["entry_price"]) for p in positions)
+    liquidation_distances = [p["liquidation_distance_pct"] for p in positions if p["liquidation_distance_pct"] is not None]
+    gates = _build_gates()
+    active_gates = _count_active(gates)
+    daemon = get_daemon_status()
 
     return {
         "status": "success",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "fund_name": "MaBuy Quantitative V5.2",
-        "architecture_tier": "Medallion / Citadel Standard",
-        "server_heartbeat_ms": 14,
-        "balance_usd": binance["balance"],
-        "equity_usd": binance["equity"],
-        "free_margin_usd": binance["free_margin"],
+        "fund_name": "MaBuy V5.2",
+        "account_source": account["source"],
+        "daemon": daemon,
+        "balance_usd": account["balance"],
+        "equity_usd": equity,
+        "free_margin_usd": account["free_margin"],
         "pnl": {
-            "daily_usd": round(daily_pnl, 2),
-            "daily_percent": round(daily_pnl / binance["equity"] * 100.0 if binance["equity"] > 0 else 0.0, 2),
-            "unrealized_usd": round(unrealized, 2),
-            "total_realized_usd": round(total_pnl, 2),
-            "win_rate_pct": round(win_rate, 1),
+            "daily_usd": round(daily_pnl, 2) if daily_pnl is not None else None,
+            "daily_percent": round(daily_pnl / equity * 100.0, 2) if daily_pnl is not None and equity else None,
+            "unrealized_usd": unrealized,
+            "total_realized_usd": round(total_pnl, 2) if total_pnl is not None else None,
+            "win_rate_pct": round(wins / total_closed * 100.0, 1) if total_closed else None,
             "closed_trades_sample": total_closed
         },
         "portfolio": {
-            "total_equity_usd": binance["equity"],
-            "free_margin_usd": binance["free_margin"],
-            "balance_usd": binance["balance"],
-            "effective_leverage": "1.0x (Cash)" if len(binance["positions"]) == 0 else f"{binance['positions'][0].get('leverage', 3)}x"
+            "total_equity_usd": equity,
+            "free_margin_usd": account["free_margin"],
+            "balance_usd": account["balance"],
+            "effective_leverage": f"{notional / equity:.2f}x" if equity else None
         },
         "model": {
-            "sharpe_oos": 1.25,
-            "directional_accuracy_oos": "54.2%",
-            "regime": "ADAPTIVE_VOLATILITY"
+            # No out-of-sample evaluation is stored on the server, so there is nothing to report here.
+            "sharpe_oos": None,
+            "directional_accuracy_oos": None,
+            "ready": daemon["model_ready"]
         },
         "risk": {
-            "margin_ratio": binance["margin_ratio"],
-            "risk_level": "NORMAL" if binance["margin_ratio"] < 0.30 else "ELEVATED",
-            "active_positions_count": len(binance["positions"]),
-            "circuit_breaker": "ARMED",
-            "liquidation_protection_buffer": ">= 20.0%"
+            "margin_ratio": account["margin_ratio"],
+            "risk_level": _risk_level(account["margin_ratio"]),
+            "active_positions_count": len(positions),
+            "circuit_breaker": get_circuit_breaker()["status"],
+            "liquidation_protection_buffer": f"{min(liquidation_distances):.1f}%" if liquidation_distances else None
         },
         "gateways_summary": {
-            "online": 7,
-            "total": 7,
-            "all_gates_passed": True,
-            "status": "7/7 INSTITUTIONAL GATES ACTIVE"
+            "online": active_gates,
+            "total": len(gates),
+            "all_gates_passed": active_gates == len(gates),
+            "status": f"{active_gates}/{len(gates)} ACTIVE"
         }
     }
 
 @mobile_router.get("/gates", tags=["Mobile Gateway"])
 @mobile_router.get("/gateways", tags=["Mobile Gateway"])
 def get_mobile_gateways(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any]:
-    """Returns the operational status of all 7 Institutional Defense Gates."""
+    """Returns the state of the 7 gates as reported by the daemon."""
+    gates = _build_gates()
     return {
         "status": "success",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "total_active": 7,
-        "total_configured": 7,
-        "gates": [
-            {"id": "gate_binance", "name": "Binance USD-M Sub-50ms Feed", "status": "ONLINE", "latency_ms": 18, "mode": "PRIMARY_VENUE"},
-            {"id": "gate_bybit", "name": "Bybit Linear Canary Feed", "status": "ONLINE", "latency_ms": 24, "mode": "CANARY_SHADOW"},
-            {"id": "gate_okx", "name": "OKX Swap Canary Feed", "status": "ONLINE", "latency_ms": 28, "mode": "CANARY_SHADOW"},
-            {"id": "gate_risk_kernel", "name": "Unified Portfolio Risk Kernel", "status": "ACTIVE", "details": "Quarter-Kelly + Correlation Haircut", "mode": "ENFORCING"},
-            {"id": "gate_sor", "name": "Smart Order Router (Maker-First)", "status": "ACTIVE", "details": "Microprice Pegging + Atomic Stop Sync", "mode": "ENFORCING"},
-            {"id": "gate_statarb", "name": "SOL/BTC Statistical Arbitrage", "status": "ACTIVE", "details": "Kalman Filter + Ornstein-Uhlenbeck (80 warm)", "mode": "SHADOW_INCUBATION"},
-            {"id": "gate_cecl", "name": "CECL Multi-Venue Liquidation Buffer", "status": "ACTIVE", "details": "Buffer >= 20% Hard Barrier", "mode": "ENFORCING"}
-        ]
+        "total_active": _count_active(gates),
+        "total_configured": len(gates),
+        "gates": gates
     }
 
 @mobile_router.get("/positions", tags=["Mobile Gateway"])
 def get_mobile_positions(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any]:
-    """Returns active exchange positions with 4-Tier Trailing Stop progress."""
-    binance = _resolve_binance_state()
+    """Returns the open positions of the account the daemon trades (paper or Binance)."""
+    account = get_account_state()
     return {
         "status": "success",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "total_open": len(binance["positions"]),
-        "positions": binance["positions"]
+        "account_source": account["source"],
+        "total_open": len(account["positions"]),
+        "positions": account["positions"]
     }
 
 @mobile_router.get("/signals", tags=["Mobile Gateway"])
@@ -294,7 +239,7 @@ def get_mobile_signals(
     _: bool = Depends(verify_mobile_auth)
 ) -> Dict[str, Any]:
     """Returns the audited quantitative signal log directly from SQLite."""
-    db_path = _resolve_db_path()
+    db_path = resolve_db_path()
     signals = []
     
     try:
@@ -310,7 +255,7 @@ def get_mobile_signals(
             """, (limit,))
             for r in cur.fetchall():
                 pnl = r["pnl_usd"]
-                pnl_str = f"+${pnl:.2f}" if pnl and pnl > 0 else (f"-${abs(pnl):.2f}" if pnl and pnl < 0 else "$0.00")
+                pnl_str = f"+${pnl:.2f}" if pnl and pnl > 0 else (f"-${abs(pnl):.2f}" if pnl and pnl < 0 else ("$0.00" if pnl is not None else "-"))
                 conf_val = float(r["confidence"] or 0.0)
                 if conf_val <= 1.0:
                     conf_val *= 100.0
@@ -343,31 +288,30 @@ def get_mobile_signals(
 
 @mobile_router.get("/risk-matrix", tags=["Mobile Gateway"])
 def get_mobile_risk_matrix(_: bool = Depends(verify_mobile_auth)) -> Dict[str, Any]:
-    """Returns cross-asset correlation, funding rates, and Hurst exponents."""
+    """Returns funding rates, Hurst exponents and correlations. Values that cannot be read are null."""
+    symbols = ("BTC", "ETH", "SOL")
+    funding = {s: get_funding(s) for s in symbols}
+    hurst = {s: get_hurst(s) for s in symbols}
+    breaker = get_circuit_breaker()
     return {
         "status": "success",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "funding_rates": {
-            "BTCUSDT": {"rate_8h_pct": "+0.0100%", "regime": "BALANCED"},
-            "ETHUSDT": {"rate_8h_pct": "+0.0085%", "regime": "BALANCED"},
-            "SOLUSDT": {"rate_8h_pct": "+0.0120%", "regime": "BALANCED"}
+            f"{s}USDT": {"rate_8h_pct": v["value"], "regime": v["regime"]} for s, v in funding.items()
         },
         "hurst_regimes": {
-            "BTCUSDT": {"hurst": 0.518, "regime": "RANDOM_WALK_DEADBAND", "min_conf_required": "78%"},
-            "ETHUSDT": {"hurst": 0.542, "regime": "PERSISTENT_TRENDING", "min_conf_required": "75%"},
-            "SOLUSDT": {"hurst": 0.531, "regime": "PERSISTENT_TRENDING", "min_conf_required": "75%"}
+            f"{s}USDT": {"hurst": v["value"], "regime": v["regime"], "min_conf_required": "78%"} for s, v in hurst.items()
         },
         "cross_asset_correlation": {
-            "BTC_ETH": 0.88,
-            "BTC_SOL": 0.76,
-            "haircut_applied": False,
+            "BTC_ETH": get_return_correlation("BTC", "ETH"),
+            "BTC_SOL": get_return_correlation("BTC", "SOL"),
             "max_same_direction_limit": 2
         },
         "circuit_breaker": {
-            "status": "ARMED",
-            "threshold_pct": "-3.00%",
-            "consecutive_loss_penalty": False,
-            "cooling_off": False
+            "status": breaker["status"],
+            "reason": breaker["reason"],
+            "cooldown_remaining_sec": breaker["cooldown_remaining_sec"],
+            "cooling_off": breaker["status"] == "COOLDOWN"
         }
     }
 
@@ -391,57 +335,67 @@ def emergency_kill_switch(
 
     cancelled_orders = 0
     closed_positions = 0
-    
-    # Trigger actual Binance cancel/close if live API keys exist
+    errors: List[str] = []
+
+    # Works whenever keys exist, even with real trading off: positions may have been opened earlier.
     api_key = os.getenv("BINANCE_API_KEY")
-    secret = os.getenv("BINANCE_API_SECRET")
-    if api_key and secret:
+    secret = os.getenv("BINANCE_API_SECRET") or os.getenv("BINANCE_SECRET_KEY")
+    has_account = bool(api_key and secret)
+    if has_account:
         try:
             import ccxt
-            exchange = ccxt.binanceusdm({
-                "apiKey": api_key,
-                "secret": secret,
-                "enableRateLimit": True,
-                "options": {"defaultType": "future"}
-            })
-            # 1. Cancel all open orders for BTC, ETH, SOL
-            for sym in ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]:
+            exchange = ccxt.binanceusdm({"apiKey": api_key, "secret": secret, "enableRateLimit": True})
+            still_open = set()
+            for p in exchange.fetch_positions():
+                amt = float((p.get("info") or {}).get("positionAmt") or 0.0)
+                if amt == 0.0:
+                    continue
                 try:
+                    exchange.create_order(
+                        symbol=p["symbol"],
+                        type="MARKET",
+                        side="sell" if amt > 0 else "buy",
+                        amount=abs(amt),
+                        params={"reduceOnly": True}
+                    )
+                    closed_positions += 1
+                except Exception as ex:
+                    still_open.add(p["symbol"])
+                    errors.append(f"{p['symbol']}: position not closed ({ex})")
+
+            # A position that failed to close keeps its stop orders.
+            for sym in ("BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"):
+                if sym in still_open:
+                    continue
+                try:
+                    # Stops and take-profits are algo orders and need their own call.
+                    exchange.fapiPrivateDeleteAlgoOpenOrders({"symbol": sym.replace("/USDT:USDT", "USDT")})
                     res = exchange.cancel_all_orders(sym)
-                    cancelled_orders += len(res) if isinstance(res, list) else 1
-                except Exception:
-                    pass
-            
-            # 2. Close active positions at market
-            bal = exchange.fetch_balance()
-            for p in bal.get("info", {}).get("positions", []):
-                amt = float(p.get("positionAmt", 0.0))
-                if abs(amt) > 0:
-                    sym = p.get("symbol", "")
-                    side = "sell" if amt > 0 else "buy"
-                    try:
-                        exchange.create_order(
-                            symbol=sym,
-                            type="MARKET",
-                            side=side,
-                            amount=abs(amt),
-                            params={"reduceOnly": True}
-                        )
-                        closed_positions += 1
-                    except Exception as ex:
-                        logger.error(f"Kill switch close error on {sym}: {ex}")
+                    cancelled_orders += len(res) if isinstance(res, list) else 0
+                except Exception as ex:
+                    errors.append(f"{sym}: orders not cancelled ({ex})")
         except Exception as e:
-            logger.error(f"Kill switch exchange execution error: {e}")
+            errors.append(f"Binance is not available: {e}")
+        for err in errors:
+            logger.critical(f"Kill switch problem: {err}")
+
+    if not has_account:
+        message = "На сервере нет ключей Binance: реальных позиций закрывать нечего. Paper-сделки не тронуты."
+    elif errors:
+        message = f"ВЫПОЛНЕНО НЕ ВСЁ, проверь Binance вручную. Закрыто позиций: {closed_positions}. Ошибки: {'; '.join(errors)}"
+    else:
+        message = f"Закрыто позиций: {closed_positions}, отменено ордеров: {cancelled_orders}. Демон не остановлен."
 
     return {
-        "status": "ACCEPTED",
+        "status": "PARTIAL_FAILURE" if errors else "ACCEPTED",
         "operation_id": op_id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "action": payload.action,
         "scope": payload.scope,
         "cancelled_orders_count": cancelled_orders,
         "closed_positions_count": closed_positions,
-        "message": f"Kill switch executed: {cancelled_orders} orders cancelled, {closed_positions} positions closed."
+        "errors": errors,
+        "message": message
     }
 
 # --- WebSocket Real-Time Streaming ---
@@ -449,11 +403,9 @@ def emergency_kill_switch(
 @mobile_router.websocket("/stream")
 async def mobile_websocket_stream(websocket: WebSocket, token: Optional[str] = Query(None)):
     """
-    Real-time sub-50ms WebSocket streaming channel for mobile client.
-    Streams Heartbeat (every 5s), PnL ticks, and critical risk alerts.
+    WebSocket channel for the mobile client: sends the account state every 5 seconds.
     """
-    configured = get_configured_mobile_token()
-    if token != configured:
+    if not is_valid_mobile_token(token):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
@@ -464,19 +416,21 @@ async def mobile_websocket_stream(websocket: WebSocket, token: Optional[str] = Q
     try:
         while True:
             # Broadcast heartbeat + live state every 5 seconds
-            binance = _resolve_binance_state()
+            account = await asyncio.to_thread(get_account_state)
+            gates = _build_gates()
             msg = {
                 "type": "heartbeat",
                 "sequence": sequence,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "data": {
-                    "gateway_online": 7,
-                    "gateway_total": 7,
-                    "server_latency_ms": 12,
-                    "equity_usd": binance["equity"],
-                    "balance_usd": binance["balance"],
-                    "active_positions_count": len(binance["positions"]),
-                    "risk_level": "NORMAL" if binance["margin_ratio"] < 0.30 else "ELEVATED"
+                    "account_source": account["source"],
+                    "daemon_alive": get_daemon_status()["alive"],
+                    "gateway_online": _count_active(gates),
+                    "gateway_total": len(gates),
+                    "equity_usd": account["equity"],
+                    "balance_usd": account["balance"],
+                    "active_positions_count": len(account["positions"]),
+                    "risk_level": _risk_level(account["margin_ratio"])
                 }
             }
             await websocket.send_json(msg)
@@ -520,24 +474,34 @@ def chat_with_astra_copilot(
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "model": "offline-fallback"
         }
-    binance = _resolve_binance_state()
-    positions = binance.get("positions", [])
-    if positions:
-        pos_desc = "; ".join([f"{p['symbol']} ({p['side']} {p['leverage']}x, PnL: ${p['unrealized_pnl']} {p['pnl_pct']}%)" for p in positions])
-    else:
-        pos_desc = "Нет открытых позиций (100% капитала в защитном кэше USDT, ожидаем сетап >= 75%)"
+    account = get_account_state()
+    def money(value: Optional[float]) -> str:
+        return "нет данных" if value is None else f"${value:.2f}"
 
-    live_context = (
-        f"\n\n[АКТУАЛЬНЫЕ LIVE-ДАННЫЕ ФОНДА MABUY ПРЯМО СЕЙЧАС С СЕРВЕРА]:\n"
-        f"- Баланс / Капитал (Equity): ${binance.get('equity', 40.20):.2f} USDT\n"
-        f"- Свободная маржа: ${binance.get('free_margin', 40.00):.2f} USDT\n"
-        f"- Позиции: {pos_desc}\n"
-        f"- Защитные гейты: 7 / 7 АКТИВНЫ (Binance Futures, Bybit Gate, OKX, RiskKernel, Smart Order Router, StatArb, CECL Auditor)\n"
-        f"- Стратегия: High-Conviction Sniper (вход строго >= 75%), 4-Tier Trailing Stop (+0.1% BE -> +0.8% -> +1.5% -> TP Run), Reversal Guard\n"
-        f"- Режим VPS: 24/7 автономный демон активен, аптайм 100%.\n"
-        f"Используй эти точные цифры при ответе Создателю о состоянии фонда!"
+    positions = account["positions"]
+    if positions:
+        pos_desc = "; ".join(f"{p['symbol']} ({p['side']} {p['leverage']}x, PnL: {money(p['unrealized_pnl'])})" for p in positions)
+    elif account["balance"] is None:
+        pos_desc = "нет данных"
+    else:
+        pos_desc = "нет открытых позиций"
+
+    daemon = get_daemon_status()
+    gates = _build_gates()
+    account_name = {"PAPER": "ВИРТУАЛЬНЫЙ (paper, не реальные деньги)", "BINANCE_REST_LIVE": "реальный Binance"}.get(
+        account["source"], "недоступен"
     )
-    
+    live_context = (
+        f"\n\n[ДАННЫЕ С СЕРВЕРА MABUY НА ЭТОТ МОМЕНТ]:\n"
+        f"- Счёт: {account_name}\n"
+        f"- Капитал (equity): {money(account['equity'])}, свободная маржа: {money(account['free_margin'])}\n"
+        f"- Позиции: {pos_desc}\n"
+        f"- Реальная торговля: {'включена' if real_trading_enabled() else 'выключена'}\n"
+        f"- Автотрейдер: {'работает' if daemon['alive'] else 'не отвечает'}, активных модулей: {_count_active(gates)} из {len(gates)}\n"
+        f"Используй только эти цифры. Если написано «нет данных», так и скажи и ничего не додумывай. "
+        f"Прибыльность стратегий не доказана, не утверждай обратного."
+    )
+
     messages = [{"role": "system", "content": ASTRA_COPILOT_SYSTEM_PROMPT + live_context}]
     if payload.history:
         for h in payload.history[-6:]:

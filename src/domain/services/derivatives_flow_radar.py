@@ -97,7 +97,7 @@ class DerivativesFlowRadarService:
             mark_price = float(prem_res.get("markPrice", current_spot_price)) if prem_res else current_spot_price
             funding_rate = float(prem_res.get("lastFundingRate", 0.0001)) * 100.0 if prem_res else 0.010
 
-            eff_price = mark_price if mark_price > 0 else (current_spot_price if current_spot_price > 0 else 60000.0)
+            eff_price = mark_price if mark_price > 0 else max(0.0, current_spot_price)
             oi_usd_millions = round((oi_coins * eff_price) / 1_000_000.0, 2)
 
             # 4. Synthesize Positioning Verdict
@@ -132,12 +132,13 @@ class DerivativesFlowRadarService:
                 "bias": bias,
                 "confidence_pct": round(conf, 1),
                 "timestamp": int(time.time()),
-                "is_live_binance": True
+                "is_live_binance": bool(taker_res and top_res)
             }
 
-            # Save to Cache
-            with open(cache_file, "w", encoding="utf-8") as f:
-                json.dump(raw_payload, f, ensure_ascii=False, indent=2)
+            # Save to Cache (never cache the neutral defaults of a failed request)
+            if raw_payload["is_live_binance"]:
+                with open(cache_file, "w", encoding="utf-8") as f:
+                    json.dump(raw_payload, f, ensure_ascii=False, indent=2)
 
             return cls._enrich_localized_summary(raw_payload, lang=lang)
 
@@ -156,6 +157,18 @@ class DerivativesFlowRadarService:
         taker = data["taker_buy_sell_ratio"]
         fr = data["funding_rate_pct"]
         oi_m = data["open_interest_usd_millions"]
+
+        if not data.get("is_live_binance", True):
+            if lang == "ru":
+                data["bias_label"] = "⚪ НЕТ ДАННЫХ BINANCE"
+                data["summary"] = "Binance не ответил. Цифры ниже — нейтральные значения по умолчанию, а не рынок."
+            else:
+                data["bias_label"] = "⚪ NO DATA FROM BINANCE"
+                data["summary"] = (
+                    "Binance did not answer. Positioning, funding and Open Interest below are "
+                    "neutral defaults, not market data."
+                )
+            return data
 
         if lang == "ru":
             if bias == "BULLISH_WHALE_ACCUMULATION":

@@ -33,6 +33,7 @@ class HurstAnalysisResult:
     description: str
     hurst_fast: float = 0.50
     hurst_med: float = 0.50
+    is_live: bool = True  # False when there were no candles and H is a neutral default
 
 
 class HurstRegimeService:
@@ -104,8 +105,11 @@ class HurstRegimeService:
         clean_sym = symbol.upper().replace("/USDT:USDT", "").replace(":USDT", "").replace("/USDT", "").replace("USDT", "").strip()
         H_med = 0.50
         H_fast = 0.50
+        is_live = False
         try:
-            df = self.fetcher.fetch_ohlcv(clean_sym, timeframe="1h", limit=self.DEFAULT_LOOKBACK)
+            df = self.fetcher.fetch_ohlcv(
+                clean_sym, timeframe="1h", limit=self.DEFAULT_LOOKBACK, require_fresh=True
+            )
             if df is not None and not df.empty and "close" in df.columns:
                 closes = df["close"].values
                 H_med = self.calculate_hurst_rs(closes)
@@ -113,6 +117,7 @@ class HurstRegimeService:
                     H_fast = self.calculate_hurst_rs(closes[-self.FAST_LOOKBACK:])
                 else:
                     H_fast = H_med
+                is_live = len(closes) >= 20
         except Exception:
             H_med = 0.50
             H_fast = 0.50
@@ -158,5 +163,6 @@ class HurstRegimeService:
             size_multiplier=size_mult,
             description=desc,
             hurst_fast=round(H_fast, 4),
-            hurst_med=round(H_med, 4)
+            hurst_med=round(H_med, 4),
+            is_live=is_live
         )

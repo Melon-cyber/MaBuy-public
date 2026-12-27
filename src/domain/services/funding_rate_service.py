@@ -29,6 +29,7 @@ class FundingRateData:
     funding_rate_pct: float
     mark_price: float
     timestamp: float
+    is_live: bool = True  # False when Binance did not answer and the rate is a neutral default
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class FundingModulationResult:
     veto: bool
     veto_reason: Optional[str]
     narrative: str
+    is_live: bool = True
 
 
 class FundingRateService:
@@ -118,7 +120,7 @@ class FundingRateService:
                 if pair in self._cache:
                     return self._cache[pair][1]
 
-        return FundingRateData(symbol=symbol.upper(), funding_rate=0.0001, funding_rate_pct=0.01, mark_price=0.0, timestamp=now)
+        return FundingRateData(symbol=symbol.upper(), funding_rate=0.0001, funding_rate_pct=0.01, mark_price=0.0, timestamp=now, is_live=False)
 
     def classify_regime(self, funding_rate_pct: float) -> FundingBiasRegime:
         if funding_rate_pct > self.EXTREME_POSITIVE_THRESHOLD_PCT:
@@ -191,7 +193,8 @@ class FundingRateService:
             regime=regime,
             veto=veto,
             veto_reason=veto_reason,
-            narrative=narrative
+            narrative=narrative,
+            is_live=funding_data.is_live
         )
 
     def get_carry_sizing_multiplier(self, direction: str, funding_rate_pct: float, alpha: float = 5.0) -> Tuple[float, str]:

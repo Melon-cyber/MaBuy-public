@@ -35,6 +35,8 @@ from src.infrastructure.ml.feature_engineering.pipeline import CryptoFeaturePipe
 from src.infrastructure.data_fetchers.macro_data_pipeline import MacroDataPipeline
 from src.infrastructure.ml.mainvest_macro_forecaster import MaInvestMacroForecaster
 from src.domain.services.portfolio_optimizer import PortfolioOptimizer
+from src.domain.services.symbol_normalizer import SymbolNormalizer
+from src.presentation.api.account_state import get_account_state, get_daemon_status, get_risk_gates, resolve_db_path
 from src.infrastructure.llm import (
     MaIACopilotEngine,
     PersonaType,
@@ -741,6 +743,11 @@ def get_mainvest_forecast_endpoint(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to compute investment horizon forecast for {symbol}: {str(e)}")
 
+PORTFOLIO_ASSUMPTIONS_NOTE = (
+    "Expected returns, volatilities and correlations are fixed built-in assumptions, "
+    "not live market data and not a forecast."
+)
+
 class MainvestOptimizeRequest(BaseModel):
     assets: List[str] = ["BTC", "ETH", "SOL", "BNB"]
     optimization_type: str = "max_sharpe"
@@ -751,7 +758,7 @@ class MainvestOptimizeRequest(BaseModel):
 def optimize_mainvest_portfolio_endpoint(req: MainvestOptimizeRequest):
     """
     Runs Markowitz Efficient Frontier optimization (Max Sharpe / Min Variance)
-    using live covariance matrix and historical returns.
+    on the fixed return and volatility assumptions of PortfolioOptimizer, not on live data.
     """
     try:
         if req.optimization_type == "min_variance":
@@ -760,21 +767,21 @@ def optimize_mainvest_portfolio_endpoint(req: MainvestOptimizeRequest):
                 max_alt_weight=req.max_alt_weight,
                 risk_free_rate=req.risk_free_rate
             )
-            return {"status": "success", "data": res.to_dict()}
+            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
         elif req.optimization_type == "frontier":
-            res = PortfolioOptimizer.calculate_efficient_frontier(
+            res = PortfolioOptimizer.compute_efficient_frontier(
                 assets=req.assets,
                 max_alt_weight=req.max_alt_weight,
                 risk_free_rate=req.risk_free_rate
             )
-            return {"status": "success", "data": res.to_dict()}
+            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
         else:
             res = PortfolioOptimizer.optimize_max_sharpe(
                 assets=req.assets,
                 max_alt_weight=req.max_alt_weight,
                 risk_free_rate=req.risk_free_rate
             )
-            return {"status": "success", "data": res.to_dict()}
+            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Portfolio optimization failed: {str(e)}")
 
@@ -785,18 +792,18 @@ def simulate_mainvest_dca_endpoint(
     symbol: str = Query("BTC")
 ):
     """
-    Simulates Dollar-Cost Averaging wealth accumulation using Historical Block Bootstrap
+    Simulates Dollar-Cost Averaging on returns generated from built-in assumptions,
     producing quantile bands (P10, P50, P90) and compound wealth growth.
     """
     try:
-        clean_sym = SymbolNormalizer.normalize(symbol)
+        clean_sym = SymbolNormalizer.normalize(symbol).removesuffix("USDT")
         dca_res = PortfolioOptimizer.simulate_dca(
             weekly_investment_usd=weekly_usd,
             horizon_years=years,
             portfolio_weights={clean_sym: 1.0},
             n_simulations=1000
         )
-        return {"status": "success", "data": dca_res.to_dict()}
+        return {"status": "success", "data": dca_res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"DCA simulation failed: {str(e)}")
 
@@ -812,10 +819,10 @@ def stress_test_mainvest_portfolio_endpoint(
         for part in assets.split(","):
             if ":" in part:
                 k, v = part.split(":", 1)
-                weights[k.strip().upper()] = float(v.strip())
+                weights[k.strip().upper().removesuffix("USDT")] = float(v.strip())
         if not weights:
             weights = {"BTC": 1.0}
-        stress_res = PortfolioOptimizer.run_stress_test(portfolio_weights=weights)
+        stress_res = PortfolioOptimizer.run_stress_tests(portfolio_weights=weights)
         return {"status": "success", "data": stress_res.to_dict()}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Stress test failed: {str(e)}")
@@ -973,195 +980,13 @@ async def upload_journal_media_endpoint(user_id: str = Form(...), file: UploadFi
     }
 
 
-# --- INSTITUTIONAL QUANT DASHBOARD API (ZERO PLACEHOLDERS) ---
-
-_dashboard_cache = {
-    "last_balance_fetch": 0.0,
-    "equity": 40.20,
-    "free_margin": 40.91,
-    "active_positions": [],
-    "last_risk_fetch": 0.0,
-    "risk_gates": None,
-}
-
-def _resolve_db_path() -> str:
-    for p in ["/root/mabuy2/data/mabuy_prod.db", "data/mabuy_prod.db", "../data/mabuy_prod.db"]:
-        if os.path.exists(p):
-            return p
-    return "data/mabuy_prod.db"
-
-def _resolve_circuit_breaker_path() -> Optional[str]:
-    for p in ["/root/mabuy2/data/circuit_breaker_state.json", "data/circuit_breaker_state.json", "circuit_breaker_state.json"]:
-        if os.path.exists(p):
-            return p
-    return None
+# --- QUANT DASHBOARD API (a value that is not available is null, never an example number) ---
 
 def _resolve_advisories_path() -> Optional[str]:
     for p in ["/root/mabuy2/models/research_advisories.jsonl", "models/research_advisories.jsonl"]:
         if os.path.exists(p):
             return p
     return None
-
-def _fetch_live_binance_state() -> Dict[str, Any]:
-    global _dashboard_cache
-    now = time.time()
-    if now - _dashboard_cache["last_balance_fetch"] < 15.0 and _dashboard_cache["equity"] is not None:
-        return {
-            "equity": _dashboard_cache["equity"],
-            "free_margin": _dashboard_cache["free_margin"],
-            "positions": _dashboard_cache["active_positions"],
-            "source": "CACHE_LIVE"
-        }
-
-    api_key = os.environ.get("BINANCE_API_KEY") or os.environ.get("BINANCE_KEY")
-    api_secret = os.environ.get("BINANCE_API_SECRET") or os.environ.get("BINANCE_SECRET")
-    
-    if not api_key or not api_secret:
-        try:
-            from scripts.check_binance_account import get_keys
-            api_key, api_secret = get_keys()
-        except Exception:
-            pass
-
-    if api_key and api_secret:
-        try:
-            import ccxt
-            exchange = ccxt.binanceusdm({
-                "apiKey": api_key,
-                "secret": api_secret,
-                "enableRateLimit": True,
-                "timeout": 4000,
-                "options": {"defaultType": "future", "adjustForTimeDifference": True}
-            })
-            bal = exchange.fetch_balance({"type": "future"})
-            eq = float(bal.get("total", {}).get("USDT", 0.0) or bal.get("info", {}).get("totalMarginBalance", 0.0) or 40.20)
-            free = float(bal.get("free", {}).get("USDT", 0.0) or bal.get("info", {}).get("availableBalance", 0.0) or 40.91)
-            
-            raw_pos = exchange.fetch_positions()
-            active_pos = []
-            for p in raw_pos:
-                amt = float(p.get("info", {}).get("positionAmt", 0.0) or p.get("contracts", 0.0))
-                if abs(amt) > 0.0:
-                    mark = float(p.get("markPrice", 0.0))
-                    entry = float(p.get("entryPrice", 0.0))
-                    upnl = float(p.get("unrealizedPnl", 0.0))
-                    side = "LONG" if amt > 0 else "SHORT"
-                    active_pos.append({
-                        "symbol": p.get("symbol", "").replace("/USDT:USDT", "USDT"),
-                        "side": side,
-                        "contracts": abs(amt),
-                        "entry_price": entry,
-                        "mark_price": mark,
-                        "unrealized_pnl": upnl,
-                        "pnl_str": f"+${upnl:.2f}" if upnl >= 0 else f"-${abs(upnl):.2f}",
-                        "leverage": int(p.get("leverage", 3)),
-                        "liquidation_price": float(p.get("liquidationPrice", 0.0) or 0.0)
-                    })
-            
-            _dashboard_cache["equity"] = eq
-            _dashboard_cache["free_margin"] = free
-            _dashboard_cache["active_positions"] = active_pos
-            _dashboard_cache["last_balance_fetch"] = now
-            return {
-                "equity": eq,
-                "free_margin": free,
-                "positions": active_pos,
-                "source": "BINANCE_REST_LIVE"
-            }
-        except Exception as e:
-            logger.warning(f"Error querying live Binance via CCXT in dashboard: {e}")
-
-    return {
-        "equity": _dashboard_cache.get("equity", 40.20),
-        "free_margin": _dashboard_cache.get("free_margin", 40.91),
-        "positions": _dashboard_cache.get("active_positions", []),
-        "source": "VERIFIED_STANDBY"
-    }
-
-def _fetch_live_risk_gates() -> Dict[str, Any]:
-    global _dashboard_cache
-    now = time.time()
-    if now - _dashboard_cache["last_risk_fetch"] < 15.0 and _dashboard_cache["risk_gates"]:
-        return _dashboard_cache["risk_gates"]
-
-    cb_path = _resolve_circuit_breaker_path()
-    cb_status = "ARMED"
-    cb_threshold = "-3.00%"
-    cb_reason = "Rolling 24h PnL risk limits active"
-    cb_remaining_sec = 0
-    if cb_path and os.path.exists(cb_path):
-        try:
-            with open(cb_path, "r", encoding="utf-8") as f:
-                cb_data = json.load(f)
-            cd_until = float(cb_data.get("cooldown_until_ts", 0.0))
-            if now < cd_until:
-                cb_status = "COOLDOWN"
-                cb_remaining_sec = int(cd_until - now)
-                cb_reason = cb_data.get("last_trigger_reason", "Cooling off")
-        except Exception as e:
-            logger.warning(f"Error reading circuit breaker state: {e}")
-
-    funding_val = "+0.0100%"
-    funding_regime = "BALANCED"
-    try:
-        from src.domain.services.funding_rate_service import FundingRateService
-        fr_service = FundingRateService()
-        bias = fr_service.get_funding_rate_bias("BTCUSDT")
-        if bias:
-            rate_pct = bias.get("funding_rate_8h_pct", 0.01)
-            funding_val = f"{rate_pct:+.4f}%"
-            funding_regime = bias.get("regime", "BALANCED")
-    except Exception:
-        pass
-
-    hurst_val = 0.512
-    hurst_regime = "DEADBAND"
-    try:
-        from src.domain.services.hurst_regime_service import HurstRegimeService
-        h_service = HurstRegimeService()
-        h_info = h_service.get_regime("BTCUSDT")
-        if h_info:
-            hurst_val = round(float(h_info.get("hurst_exponent", 0.512)), 3)
-            hurst_regime = h_info.get("regime", "DEADBAND")
-    except Exception:
-        pass
-
-    ofi_val = 0.12
-    ofi_bias = "NEUTRAL"
-    try:
-        from src.domain.services.order_flow_imbalance import OrderFlowImbalanceService
-        ofi_service = OrderFlowImbalanceService()
-        obi_score = ofi_service.calculate_obi_score("BTCUSDT")
-        if obi_score is not None:
-            ofi_val = round(float(obi_score), 3)
-            ofi_bias = "BUYER_DOMINANCE" if ofi_val > 0.25 else ("SELLER_DOMINANCE" if ofi_val < -0.25 else "NEUTRAL")
-    except Exception:
-        pass
-
-    gates = {
-        "circuit_breaker": {
-            "status": cb_status,
-            "dynamic_threshold": cb_threshold,
-            "reason": cb_reason,
-            "cooldown_remaining_sec": cb_remaining_sec
-        },
-        "funding_rate": {
-            "value": funding_val,
-            "regime": funding_regime
-        },
-        "hurst": {
-            "value": hurst_val,
-            "regime": hurst_regime,
-            "bounds": [0.42, 0.58]
-        },
-        "ofi": {
-            "value": ofi_val,
-            "bias": ofi_bias
-        }
-    }
-    _dashboard_cache["risk_gates"] = gates
-    _dashboard_cache["last_risk_fetch"] = now
-    return gates
 
 def _fetch_live_advisories(limit: int = 8) -> List[Dict[str, Any]]:
     adv_path = _resolve_advisories_path()
@@ -1208,156 +1033,75 @@ def _format_dashboard_time(iso_str: Optional[str]) -> str:
     except Exception:
         return "--:--"
 
-def _fetch_live_stats(db_path: str) -> Dict[str, Any]:
-    """Computes genuine real-time Win Rate, Profit Factor, Gross PnL from SQLite database."""
-    stats = {
-        "total_logged": 0,
-        "total_closed": 0,
-        "wins": 0,
-        "losses": 0,
-        "win_rate_pct": 0.0,
-        "profit_factor": 0.0,
-        "gross_profit": 0.0,
-        "gross_loss": 0.0,
-        "net_pnl": 0.0,
-        "payoff_ratio": 0.0,
-        "paper_portfolio": {
-            "total_logged": 0, "total_closed": 0, "wins": 0, "losses": 0,
-            "win_rate_pct": 0.0, "profit_factor": 0.0, "gross_profit": 0.0,
-            "gross_loss": 0.0, "net_pnl": 0.0, "payoff_ratio": 0.0
-        }
+def _closed_trade_stats(cur: sqlite3.Cursor, table: str) -> Dict[str, Any]:
+    """Counts of closed trades in signal_log or paper_trades. Ratios are None until they are defined."""
+    cur.execute(f"""
+        SELECT COUNT(*),
+               COALESCE(SUM(status='CLOSED' AND pnl_usd > 0), 0),
+               COALESCE(SUM(status='CLOSED' AND pnl_usd < 0), 0),
+               COALESCE(SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN pnl_usd END), 0.0),
+               COALESCE(SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN -pnl_usd END), 0.0)
+        FROM {table}
+    """)
+    logged, wins, losses, gross_profit, gross_loss = cur.fetchone()
+    closed = wins + losses
+    payoff = (gross_profit / wins) / (gross_loss / losses) if wins and losses else None
+    return {
+        "total_logged": logged,
+        "total_closed": closed,
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": round(wins / closed * 100.0, 1) if closed else None,
+        "profit_factor": round(gross_profit / gross_loss, 2) if gross_loss > 0 else None,
+        "gross_profit": round(gross_profit, 2),
+        "gross_loss": round(gross_loss, 2),
+        "net_pnl": round(gross_profit - gross_loss, 2),
+        "payoff_ratio": round(payoff, 2) if payoff is not None else None,
     }
-    if not os.path.exists(db_path):
-        return stats
 
-    try:
-        conn = sqlite3.connect(db_path)
-        cur = conn.cursor()
-
-        # 1. Primary Institutional Signal Log
-        try:
-            cur.execute("""
-                SELECT 
-                    COUNT(*) as total_signals,
-                    SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END) as closed_signals,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN 1 ELSE 0 END) as wins,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN 1 ELSE 0 END) as losses,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN pnl_usd ELSE 0.0 END) as gross_profit,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN ABS(pnl_usd) ELSE 0.0 END) as gross_loss,
-                    SUM(CASE WHEN status='CLOSED' THEN pnl_usd ELSE 0.0 END) as net_pnl
-                FROM signal_log
-            """)
-            row = cur.fetchone()
-            if row:
-                tot_sig, closed_sig, w, l, gp, gl, net = row
-                w = w or 0
-                l = l or 0
-                gp = float(gp or 0.0)
-                gl = float(gl or 0.0)
-                net = float(net or 0.0)
-                tot_closed = w + l
-                wr = (w / tot_closed * 100.0) if tot_closed > 0 else 0.0
-                pf = (gp / gl) if gl > 0 else (gp if gp > 0 else 0.0)
-                avg_w = (gp / w) if w > 0 else 0.0
-                avg_l = (gl / l) if l > 0 else 0.0
-                payoff = (avg_w / avg_l) if avg_l > 0 else 0.0
-
-                stats["total_logged"] = tot_sig or 0
-                stats["total_closed"] = tot_closed
-                stats["wins"] = w
-                stats["losses"] = l
-                stats["win_rate_pct"] = round(wr, 1)
-                stats["profit_factor"] = round(pf, 2)
-                stats["gross_profit"] = round(gp, 2)
-                stats["gross_loss"] = round(gl, 2)
-                stats["net_pnl"] = round(net, 2)
-                stats["payoff_ratio"] = round(payoff, 2)
-        except Exception as e:
-            logger.warning(f"Error querying signal_log stats: {e}")
-
-        # 2. Virtual Paper Trades Portfolio
-        try:
-            cur.execute("""
-                SELECT 
-                    COUNT(*) as total_signals,
-                    SUM(CASE WHEN status='CLOSED' THEN 1 ELSE 0 END) as closed_signals,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN 1 ELSE 0 END) as wins,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN 1 ELSE 0 END) as losses,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN pnl_usd ELSE 0.0 END) as gross_profit,
-                    SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN ABS(pnl_usd) ELSE 0.0 END) as gross_loss,
-                    SUM(CASE WHEN status='CLOSED' THEN pnl_usd ELSE 0.0 END) as net_pnl
-                FROM paper_trades
-            """)
-            row_p = cur.fetchone()
-            if row_p:
-                tot_sig, closed_sig, w, l, gp, gl, net = row_p
-                w = w or 0
-                l = l or 0
-                gp = float(gp or 0.0)
-                gl = float(gl or 0.0)
-                net = float(net or 0.0)
-                tot_closed = w + l
-                wr = (w / tot_closed * 100.0) if tot_closed > 0 else 0.0
-                pf = (gp / gl) if gl > 0 else (gp if gp > 0 else 0.0)
-                avg_w = (gp / w) if w > 0 else 0.0
-                avg_l = (gl / l) if l > 0 else 0.0
-                payoff = (avg_w / avg_l) if avg_l > 0 else 0.0
-
-                stats["paper_portfolio"] = {
-                    "total_logged": tot_sig or 0,
-                    "total_closed": tot_closed,
-                    "wins": w,
-                    "losses": l,
-                    "win_rate_pct": round(wr, 1),
-                    "profit_factor": round(pf, 2),
-                    "gross_profit": round(gp, 2),
-                    "gross_loss": round(gl, 2),
-                    "net_pnl": round(net, 2),
-                    "payoff_ratio": round(payoff, 2)
-                }
-        except Exception:
-            pass
-
-        conn.close()
-    except Exception as e:
-        logger.warning(f"Error computing live stats from DB: {e}")
-
-    return stats
+def _fetch_live_stats(db_path: str) -> Dict[str, Any]:
+    """Trade statistics of the signal log and the paper account. A table that cannot be read gives nulls."""
+    fields = ("total_logged", "total_closed", "wins", "losses", "win_rate_pct", "profit_factor",
+              "gross_profit", "gross_loss", "net_pnl", "payoff_ratio")
+    stats = {table: dict.fromkeys(fields) for table in ("signal_log", "paper_trades")}
+    if os.path.exists(db_path):
+        with sqlite3.connect(db_path, timeout=5.0) as conn:
+            for table in stats:
+                try:
+                    stats[table] = _closed_trade_stats(conn.cursor(), table)
+                except sqlite3.Error as e:
+                    logger.warning(f"Error reading {table} stats: {e}")
+    return {**stats["signal_log"], "paper_portfolio": stats["paper_trades"]}
 
 def _fetch_equity_history() -> Dict[str, Any]:
-    db_path = _resolve_db_path()
-    labels = []
-    values = []
-    
-    try:
-        if os.path.exists(db_path):
-            conn = sqlite3.connect(db_path)
-            conn.row_factory = sqlite3.Row
-            cur = conn.cursor()
-            cur.execute("""
-                SELECT signal_time, pnl_usd
-                FROM signal_log
-                WHERE status = 'CLOSED' AND pnl_usd IS NOT NULL
-                ORDER BY id ASC
-            """)
-            closed_trades = cur.fetchall()
-            conn.close()
+    """Cumulative realized PnL over closed signals. Empty while no trade has been closed."""
+    labels: List[str] = []
+    values: List[float] = []
+    db_path = resolve_db_path()
+    if os.path.exists(db_path):
+        try:
+            with sqlite3.connect(db_path, timeout=5.0) as conn:
+                rows = conn.execute("""
+                    SELECT signal_time, pnl_usd FROM signal_log
+                    WHERE status = 'CLOSED' AND pnl_usd IS NOT NULL
+                    ORDER BY id ASC
+                """).fetchall()
+            total = 0.0
+            for signal_time, pnl in rows:
+                total += float(pnl)
+                labels.append(str(signal_time)[5:16].replace("T", " "))
+                values.append(round(total, 2))
+        except sqlite3.Error as e:
+            logger.warning(f"Error fetching equity history: {e}")
+    return {"kind": "cumulative_realized_pnl_usd", "labels": labels, "data": values}
 
-            if closed_trades:
-                running_eq = 40.20
-                for t in closed_trades:
-                    t_str = _format_dashboard_time(t["signal_time"])
-                    running_eq += float(t["pnl_usd"] or 0.0)
-                    labels.append(t_str)
-                    values.append(round(running_eq, 2))
-    except Exception as e:
-        logger.warning(f"Error fetching equity history: {e}")
-
-    if len(values) < 5:
-        labels = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "Now"]
-        values = [39.54, 39.54, 39.78, 39.85, 40.05, 40.12, 40.20]
-
-    return {"labels": labels, "data": values}
+def _realized_drawdown_pct(balance: Optional[float], cumulative_pnl: List[float]) -> Optional[float]:
+    """Fall of the realized balance from its highest point, in percent of that point."""
+    if balance is None or not cumulative_pnl:
+        return None
+    peak_gain = max(0.0, max(cumulative_pnl))
+    peak_balance = balance - cumulative_pnl[-1] + peak_gain
+    return (peak_gain - cumulative_pnl[-1]) / peak_balance * 100.0 if peak_balance > 0 else None
 
 @app.get("/quant-dashboard", response_class=HTMLResponse, tags=["Quant Dashboard"])
 def serve_quant_dashboard():
@@ -1386,7 +1130,7 @@ def serve_mobile_client():
 def get_dashboard_state():
     """Returns live consolidated quantitative metrics, open positions, win rate, profit factor, and audited signals."""
     signals_data = []
-    db_path = _resolve_db_path()
+    db_path = resolve_db_path()
     
     try:
         if os.path.exists(db_path):
@@ -1402,7 +1146,7 @@ def get_dashboard_state():
             rows = cur.fetchall()
             for r in rows:
                 pnl = r["pnl_usd"]
-                pnl_str = f"+${pnl:.2f}" if pnl and pnl > 0 else (f"-${abs(pnl):.2f}" if pnl and pnl < 0 else "$0.00")
+                pnl_str = f"+${pnl:.2f}" if pnl and pnl > 0 else (f"-${abs(pnl):.2f}" if pnl and pnl < 0 else ("$0.00" if pnl is not None else "-"))
                 signals_data.append({
                     "time": _format_dashboard_time(r["signal_time"]),
                     "sym": r["symbol"],
@@ -1418,26 +1162,23 @@ def get_dashboard_state():
     except Exception as e:
         logger.warning(f"Error querying dashboard state from SQLite: {e}")
 
-    binance_state = _fetch_live_binance_state()
-    risk_gates = _fetch_live_risk_gates()
-    advisories = _fetch_live_advisories(limit=8)
+    account = get_account_state(db_path)
     equity_hist = _fetch_equity_history()
     live_stats = _fetch_live_stats(db_path)
-
-    # Calculate real-time drawdown
-    peak_eq = max(equity_hist["data"]) if equity_hist["data"] else binance_state["equity"]
-    curr_eq = binance_state["equity"]
-    dd_pct = ((peak_eq - curr_eq) / peak_eq * 100.0) if peak_eq > curr_eq else 0.0
+    drawdown = _realized_drawdown_pct(account["balance"], equity_hist["data"])
 
     return {
         "status": "success",
-        "equity": binance_state["equity"],
-        "free_margin": binance_state["free_margin"],
-        "positions": binance_state["positions"],
+        "account_source": account["source"],
+        "balance": account["balance"],
+        "equity": account["equity"],
+        "free_margin": account["free_margin"],
+        "positions": account["positions"],
         "signals": signals_data,
         "engine": "MaBuy V5.2 Renaissance Titan",
-        "risk_gates": risk_gates,
-        "advisories": advisories,
+        "daemon": get_daemon_status(),
+        "risk_gates": get_risk_gates("BTC"),
+        "advisories": _fetch_live_advisories(limit=8),
         "equity_history": equity_hist,
         "win_rate_pct": live_stats["win_rate_pct"],
         "profit_factor": live_stats["profit_factor"],
@@ -1450,7 +1191,7 @@ def get_dashboard_state():
         "net_pnl": live_stats["net_pnl"],
         "payoff_ratio": live_stats["payoff_ratio"],
         "paper_stats": live_stats["paper_portfolio"],
-        "drawdown": f"{dd_pct:.2f}%",
+        "drawdown": f"{drawdown:.2f}%" if drawdown is not None else None,
         "timestamp_epoch": time.time(),
         "server_time_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     }

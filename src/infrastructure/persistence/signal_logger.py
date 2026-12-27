@@ -3,7 +3,7 @@ import sqlite3
 import hashlib
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from threading import Lock
 
 logger = logging.getLogger(__name__)
@@ -171,6 +171,23 @@ class SignalLogger:
             """, (symbol.upper(), direction.upper()))
             row = cur.fetchone()
             return int(row["id"]) if row else None
+
+    def verify_signal_hashes(self) -> Tuple[bool, int, Optional[str]]:
+        """
+        Recomputes every stored hash. Returns (all_match, rows_checked, first_problem).
+
+        Detects edits of a signal's time, symbol, direction or confidence. The rows are not
+        chained, so it does NOT detect deleted rows or edited prices and PnL.
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT id, signal_time, symbol, direction, confidence, signal_hash FROM signal_log ORDER BY id"
+            ).fetchall()
+        for row in rows:
+            expected = self._make_hash(row["signal_time"], row["symbol"], row["direction"], row["confidence"])
+            if expected != row["signal_hash"]:
+                return False, len(rows), f"signal #{row['id']} does not match its hash"
+        return True, len(rows), None
 
     def get_open_signals(self) -> List[Dict[str, Any]]:
         with self._conn() as conn:
