@@ -3,9 +3,6 @@ import numpy as np
 
 from src.domain.services.correlation_guard import CrossAssetCorrelationGuard
 from src.domain.services.hurst_regime_service import HurstRegimeService, HurstRegimeType
-from src.infrastructure.persistence.sqlite_tracker import SQLiteTracker
-from src.infrastructure.persistence.signal_logger import SignalLogger
-from src.infrastructure.execution.paper_trader import PaperTrader
 
 
 class TestAstraQuantRemediation:
@@ -116,11 +113,3 @@ class TestAstraQuantRemediation:
 
         assert H_med > 0.50
         assert H_fast <= H_med
-
-    def test_paper_trader_net_breakeven_floor(self, tmp_path):
-        db_file = str(tmp_path / "test_mabuy.db")
-        tracker = SQLiteTracker(db_path=db_file)
-        signal_logger = SignalLogger(db_path=db_file)
-
-        paper = PaperTrader(user_id="test_user", tracker=tracker, signal_logger=signal_logger)
-        assert paper.TIER1_LOCK_PCT == 0.25  # +0.25% Net-of-fees floor

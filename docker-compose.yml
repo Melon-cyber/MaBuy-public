@@ -52,35 +52,6 @@ services:
       mabuy-api:
         condition: service_healthy
 
-  mabuy-daemon:
-    image: mabuy-app:latest
-    container_name: mabuy_daemon
-    command: python scripts/auto_trader_daemon.py
-    env_file:
-      - .env
-    volumes:
-      - mabuy_data:/app/data
-      - mabuy_cache:/app/.data_cache
-      - ./models:/app/models
-      - ./logs:/app/logs
-    healthcheck:
-      test: ["CMD", "python", "-c", "import json, time; exit(0 if time.time() - json.load(open('/app/logs/daemon_heartbeat.json'))['timestamp'] < 180 else 1)"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 120s
-    labels:
-      - "autoheal=true"
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "50m"
-        max-file: "5"
-    restart: unless-stopped
-    depends_on:
-      mabuy-api:
-        condition: service_healthy
-
   litestream:
     image: litestream/litestream:latest
     container_name: mabuy_litestream

@@ -1152,8 +1152,8 @@
       }
 
       const quantLabels = [
-        labelSprite("MABUY / LIVE DEPTH", "#82ffcb"),
-        labelSprite("NON-RUIN PROBABILITY  99.982%", "#8dffd4"),
+        labelSprite("MABUY / DEPTH", "#82ffcb"),
+        labelSprite("NO FORECASTS // ONLY RISK", "#8dffd4"),
         labelSprite("VOLATILITY ABSORBED  0.0031", "#73f5be")
       ];
       quantLabels[0].position.set(0, 7.8, -11.8);
@@ -1710,8 +1710,8 @@
       }
 
       logTerminal("MAYA ROUTER INITIALIZED", "terminal-ok");
-      logTerminal("Linking MaBuy depth engine...");
-      logTerminal("Risk surface: NON-RUIN / CALIBRATED", "terminal-ok");
+      logTerminal("Decorative scene, no market data.");
+      logTerminal("Risk first, no forecasts", "terminal-ok");
       logTerminal("Type <span class='terminal-ok'>help</span> to query the citadel.");
 
       commandInput.addEventListener("keydown", e => {
@@ -1721,13 +1721,9 @@
         logTerminal(`maya@citadel:~$ ${command}`, "terminal-ok");
 
         if (command === "help") {
-          logTerminal("commands: help, status, quote, depth, maya, clear");
+          logTerminal("commands: help, status, maya, clear");
         } else if (command === "status") {
-          logTerminal("SYSTEM SYNCHRONIZED // latency 17ms // entropy 0.031 // non-ruin 99.982%", "terminal-ok");
-        } else if (command === "quote") {
-          logTerminal(`MABUY INDEX ${marketData.price} // Δ ${marketData.change} // confidence ${marketData.confidence}`, "terminal-ok");
-        } else if (command === "depth") {
-          logTerminal(`BIDS ${marketData.bids} | ASKS ${marketData.asks} | IMBALANCE ${marketData.imbalance}`, "terminal-ok");
+          logTerminal("SYSTEM SYNCHRONIZED // latency 17ms // entropy 0.031", "terminal-ok");
         } else if (command === "maya") {
           const line = mayaLines[Math.floor(Math.random() * mayaLines.length)];
           logTerminal(`MAYA: "${line}"`);
@@ -1739,47 +1735,6 @@
         }
         commandInput.value = "";
       });
-
-      const marketData = {
-        price: "4,320.88",
-        change: "+3.17%",
-        confidence: "99.982%",
-        bids: "12.4M",
-        asks: "11.9M",
-        imbalance: "+4.2%"
-      };
-
-      async function fetchMaBuyData() {
-        const status = document.getElementById("networkStatus");
-        const endpoint = "/api/v1/dashboard/state";
-        try {
-          const response = await fetch(endpoint, {
-            headers: { "Accept": "application/json" },
-            cache: "no-store"
-          });
-          if (!response.ok) throw new Error("Gateway unavailable");
-          const data = await response.json();
-          if (data.signals && data.signals.length > 0) {
-            const s = data.signals[0];
-            marketData.price = s.entry || "Live";
-            marketData.change = (s.dir === 'BULLISH' ? '+' : '-') + (s.conf || '75%');
-            marketData.confidence = s.conf || "75.0%";
-          }
-          if (data.equity !== undefined) {
-            marketData.bids = "$" + data.equity.toFixed(2) + " USDT";
-          }
-          if (data.risk_gates && data.risk_gates.ofi) {
-            marketData.imbalance = (data.risk_gates.ofi.value >= 0 ? '+' : '') + data.risk_gates.ofi.value + " (" + data.risk_gates.ofi.bias + ")";
-          }
-          status.textContent = "MABUY API // LIVE TELEMETRY";
-          logTerminal(`MABUY LIVE SYNC: Equity $${(data.equity || 40.20).toFixed(2)} USDT | WR: ${data.win_rate_pct || 53.8}% | PF: ${data.profit_factor || 0.91}`, "terminal-ok");
-        } catch (error) {
-          status.textContent = "SYSTEM // AUTONOMOUS MESH";
-        }
-      }
-
-      fetchMaBuyData();
-      setInterval(fetchMaBuyData, 30000);
 
       window.addEventListener("resize", () => {
         renderer.setSize(window.innerWidth, window.innerHeight);

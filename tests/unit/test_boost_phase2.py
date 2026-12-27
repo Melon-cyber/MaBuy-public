@@ -15,7 +15,6 @@ if BASE_DIR not in sys.path:
 
 from src.infrastructure.mlops.weekly_retrain_pipeline import FeatureEngineer, WeeklyRetrainingPipeline
 from src.infrastructure.ml.baseline_model import BaselineGBDTModelEngine
-from src.infrastructure.execution.binance_trader import BinanceAutoTrader, ACTIVE_STOP_PRICES
 
 
 class TestBoostPhase2Upgrades(unittest.TestCase):
@@ -66,93 +65,6 @@ class TestBoostPhase2Upgrades(unittest.TestCase):
             price, matrix = engine._extract_real_market_feature_matrix("BTC", timeframe="1h", limit=50)
             self.assertEqual(matrix.shape[0], 50)
             self.assertGreater(price, 0)
-
-    def test_atomic_stop_replacement_emergency_restore(self):
-        """2. Verify atomic stop-loss replacement restores protective SL if API fails."""
-        trader = BinanceAutoTrader(api_key="mock_key", api_secret="mock_sec")
-        
-        mock_exchange = MagicMock()
-        # Mock active long position on BTC in profit (+1.5%)
-        mock_exchange.fetch_positions.return_value = [
-            {
-                "symbol": "BTC/USDT:USDT",
-                "side": "long",
-                "contracts": 0.01,
-                "entryPrice": 60000.0,
-                "markPrice": 60900.0, # +1.5% profit -> Tier 1 (+1.0% break-even)
-                "info": {"positionAmt": "0.01", "entryPrice": "60000.0", "markPrice": "60900.0"}
-            }
-        ]
-        mock_exchange.fapiPrivateGetOpenAlgoOrders.return_value = [
-            {
-                "orderType": "STOP_MARKET",
-                "triggerPrice": "59000.0",
-                "algoId": 12345
-            }
-        ]
-        mock_exchange.price_to_precision.side_effect = lambda sym, val: f"{val:.2f}"
-        
-        mock_exchange.fetch_open_orders.return_value = []
-        mock_exchange.cancel_order.return_value = {}
-        
-        # Simulate: delete order succeeds, but create_order for new stop FAILS
-        create_order_calls = []
-        def mock_create_order(symbol, type, side, amount, price=None, params=None):
-            create_order_calls.append({"symbol": symbol, "type": type, "params": params})
-            if len(create_order_calls) == 1:
-                # First call (the new trailing SL) fails due to rate limit/glitch
-                raise Exception("Binance API 429: Too Many Requests")
-            # Second call (emergency restore) succeeds
-            return {"id": "emergency_stop_id", "status": "NEW"}
-
-        mock_exchange.create_order.side_effect = mock_create_order
-        
-        with patch.object(trader, '_create_isolated_session', return_value=mock_exchange):
-            ACTIVE_STOP_PRICES["BTC"] = 59000.0
-            updates = trader.check_and_apply_breakeven()
-            
-            # In C3 Create-Before-Cancel: old order is NEVER deleted if new order creation fails
-            # This guarantees zero naked exposure during transit!
-            mock_exchange.fapiPrivateDeleteAlgoOrder.assert_not_called()
-            
-            # Must have attempted to create new order, caught the error, and placed emergency restore
-            self.assertEqual(len(create_order_calls), 2)
-            self.assertEqual(create_order_calls[0]["params"]["stopPrice"], 60150.0) # Break-even target (+0.25% Net-of-Fees)
-            self.assertEqual(create_order_calls[1]["params"]["stopPrice"], 59000.0) # Restored previous stop!
-            self.assertEqual(ACTIVE_STOP_PRICES.get("BTC"), 59000.0)
-
-    def test_atomic_stop_disaster_clears_cache(self):
-        """2b. Verify that if both new SL and emergency restore fail, stale cache is purged."""
-        trader = BinanceAutoTrader(api_key="mock_key", api_secret="mock_sec")
-        mock_exchange = MagicMock()
-        mock_exchange.fetch_positions.return_value = [
-            {
-                "symbol": "BTC/USDT:USDT",
-                "side": "long",
-                "contracts": 0.01,
-                "entryPrice": 60000.0,
-                "markPrice": 60900.0,
-                "info": {"positionAmt": "0.01", "entryPrice": "60000.0", "markPrice": "60900.0"}
-            }
-        ]
-        mock_exchange.fetch_open_orders.return_value = []
-        mock_exchange.fapiPrivateGetOpenAlgoOrders.return_value = []
-        mock_exchange.price_to_precision.side_effect = lambda sym, val: f"{val:.2f}"
-        # Both attempts fail (Binance total outage)
-        mock_exchange.create_order.side_effect = Exception("Binance Connection Refused")
-
-        with patch.object(trader, '_create_isolated_session', return_value=mock_exchange):
-            ACTIVE_STOP_PRICES["BTC"] = 59000.0
-            trader.check_and_apply_breakeven()
-            # Cache must be evicted to avoid skipping on next cycle
-            self.assertNotIn("BTC", ACTIVE_STOP_PRICES)
-
-    def test_daemon_interval(self):
-        """3. Verify 10-second trailing stop resolution interval in daemon script."""
-        daemon_path = os.path.join(BASE_DIR, "scripts", "auto_trader_daemon.py")
-        with open(daemon_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        self.assertTrue("FastPositionEscortWorker" in content or "interval_sec: float = 10.0" in content or "now - last_verify_time >= 10" in content)
 
     def test_pytorch_finetuning_loop(self):
         """4. Verify PyTorch Attention LSTM warm-start fine-tuning loop."""

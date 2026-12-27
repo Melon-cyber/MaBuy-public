@@ -70,7 +70,7 @@ class TestAntiTiltJournal:
         # 3. Log FOMO (-15)
         dash_after_fomo, _ = bot.handle_log_tilt(test_uid, "FOMO_ENTRY", pnl_usd=-25.0)
         assert "65 / 100" in dash_after_fomo
-        assert "FOMO входы без сигнала: <b>1</b>" in dash_after_fomo
+        assert "Входы без плана (FOMO): <b>1</b>" in dash_after_fomo
         assert "РЕЖИМ АНТИ-ТИЛЬТ ТАЙМАУТА АКТИВЕН" in dash_after_fomo
 
         # 4. Manual cooldown

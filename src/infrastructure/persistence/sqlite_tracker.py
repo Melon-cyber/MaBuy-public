@@ -634,53 +634,6 @@ class SQLiteTracker(DailyUsageTrackerInterface):
                 conn.commit()
         return val
                 
-    # --- Encrypted API Keys Tracking ---
-    
-    def set_api_keys(self, user_id: str, api_key: str, api_secret: str) -> None:
-        enc_api_key = self.encryption_service.encrypt(api_key)
-        enc_api_secret = self.encryption_service.encrypt(api_secret)
-        
-        with self._lock:
-            with sqlite3.connect(self.db_path, timeout=15.0) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT INTO user_api_keys (user_id, enc_api_key, enc_api_secret)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(user_id) DO UPDATE SET 
-                        enc_api_key=excluded.enc_api_key,
-                        enc_api_secret=excluded.enc_api_secret
-                ''', (str(user_id), enc_api_key, enc_api_secret))
-                conn.commit()
-
-    def get_api_keys(self, user_id: str) -> Optional[tuple[str, str]]:
-        with self._lock:
-            with sqlite3.connect(self.db_path, timeout=15.0) as conn:
-                cursor = conn.cursor()
-                cursor.execute('SELECT enc_api_key, enc_api_secret FROM user_api_keys WHERE user_id = ?', (str(user_id),))
-                row = cursor.fetchone()
-                if row:
-                    dec_api_key = self.encryption_service.decrypt(row[0])
-                    dec_api_secret = self.encryption_service.decrypt(row[1])
-                    return (dec_api_key, dec_api_secret)
-                return None
-                
-    def get_all_vip_api_keys(self) -> dict[str, tuple[str, str]]:
-        """Returns dict mapping user_id -> (api_key, api_secret) for all connected users."""
-        users = {}
-        with self._lock:
-            with sqlite3.connect(self.db_path, timeout=15.0) as conn:
-                cursor = conn.cursor()
-                cursor.execute('SELECT user_id, enc_api_key, enc_api_secret FROM user_api_keys')
-                for row in cursor.fetchall():
-                    uid = row[0]
-                    try:
-                        dec_key = self.encryption_service.decrypt(row[1])
-                        dec_secret = self.encryption_service.decrypt(row[2])
-                        users[uid] = (dec_key, dec_secret)
-                    except Exception:
-                        pass # Skip invalid/corrupt keys
-        return users
-
     def get_admin_stats(self) -> dict:
         """Calculates total users, tier breakdown, and MRR accurately from active real Telegram users."""
         stats = {
