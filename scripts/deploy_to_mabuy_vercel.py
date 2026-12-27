@@ -3,6 +3,7 @@
 
 Needs VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID in the environment.
 """
+import base64
 import json
 import os
 import sys
@@ -12,14 +13,19 @@ import urllib.request
 PROJECT_NAME = 'temporary-agile-rowan-17dfxan'
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 # Vercel serves the content of public/ from the root of the site.
-SITE_FILES = ('public/index.html', 'public/assistant-core.js', 'vercel.json', 'package.json')
+SITE_FILES = (
+    'public/index.html', 'public/assistant-core.js',
+    'public/fonts/onest-latin.woff2', 'public/fonts/onest-cyrillic.woff2', 'public/fonts/OFL.txt',
+    'vercel.json', 'package.json',
+)
 
 
 def build_payload():
     files = []
     for name in SITE_FILES:
-        with open(os.path.join(ROOT_DIR, *name.split('/')), 'r', encoding='utf-8') as f:
-            files.append({'file': name, 'data': f.read()})
+        with open(os.path.join(ROOT_DIR, *name.split('/')), 'rb') as f:
+            data = base64.b64encode(f.read()).decode('ascii')
+        files.append({'file': name, 'data': data, 'encoding': 'base64'})
     return files
 
 

@@ -23,6 +23,7 @@ def test_assistant_calculations_are_served():
     script = client.get("/assistant-core.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
+    assert client.get("/fonts/onest-cyrillic.woff2").status_code == 200
 
 
 @pytest.mark.parametrize("path", ["/habits", "/mobile", "/maya"])
