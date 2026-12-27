@@ -1,138 +1,35 @@
+"""
+HTTP API of the MaBuy assistant: static pages, habits, the private journal and the media lounge.
+It gives no forecasts and has no access to an exchange.
+"""
 import os
 import time
-import json
-import asyncio
 import sqlite3
 import shutil
 import uuid
 import logging
-import pandas as pd
-from contextlib import asynccontextmanager, closing
+from contextlib import closing
 from typing import Optional, Dict, Any, List
-from fastapi import FastAPI, HTTPException, Depends, status, WebSocket, WebSocketDisconnect, UploadFile, File, Form, Query
+
+from fastapi import FastAPI, HTTPException, status, UploadFile, File, Form, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+
+from src.domain.services.access_policy import AccessPolicyService
+from src.infrastructure.persistence.sqlite_tracker import SQLiteTracker
+from src.presentation.api.mobile_gateway import mobile_router
 
 logger = logging.getLogger("MaBuyAPI")
 
-from src.domain.entities.tier import SubscriptionTier
-from src.domain.entities.prediction import PredictionRequest
-from src.domain.services.access_policy import (
-    AccessPolicyService,
-    AccessPolicyException,
-    AssetNotAllowedException,
-    DailyLimitExceededException,
-)
-from src.infrastructure.persistence.sqlite_tracker import SQLiteTracker
-from src.infrastructure.ml.baseline_model import BaselineGBDTModelEngine
-from src.infrastructure.ml.titan_model_decorator import TitanModelEngineDecorator
-from src.application.use_cases.get_prediction_use_case import GetPredictionUseCase
-from src.infrastructure.mlops.drift_detector import DataDriftDetector
-from src.infrastructure.mlops.model_registry import ModelRegistry
-from src.infrastructure.data_fetchers.binance_fetcher import CryptoDataFetcher
-from src.infrastructure.ml.feature_engineering.pipeline import CryptoFeaturePipeline
-from src.infrastructure.data_fetchers.macro_data_pipeline import MacroDataPipeline
-from src.infrastructure.ml.mainvest_macro_forecaster import MaInvestMacroForecaster
-from src.domain.services.portfolio_optimizer import PortfolioOptimizer
-from src.domain.services.symbol_normalizer import SymbolNormalizer
-from src.presentation.api.account_state import get_account_state, get_daemon_status, get_risk_gates, resolve_db_path
-from src.infrastructure.llm import (
-    MaIACopilotEngine,
-    PersonaType,
-    PERSONA_METADATA,
-    OLED_EXPRESSIONS,
-)
-
-# Daemon / Orchestrator imports
-from src.infrastructure.data_fetchers.ws_daemon import binance_ws_worker
-from src.application.services.ml_orchestrator import orchestrator_worker, get_latest_signal, broadcaster
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup: spawn daemon background tasks
-    ws_task = asyncio.create_task(binance_ws_worker(symbol="btcusdt"))
-    orch_task = asyncio.create_task(orchestrator_worker(symbol="BTCUSDT", interval_seconds=1.0, min_ticks_required=100))
-    yield
-    # Shutdown
-    ws_task.cancel()
-    orch_task.cancel()
-
-# Initialize FastAPI Application
 app = FastAPI(
-    title="MaBuy Crypto Prediction Engine API",
-    description="Clean Architecture ML Prediction Pipeline with Subscription Tier Enforcements & MLOps Drift Monitoring.",
-    version="2.0.0",
-    lifespan=lifespan
+    title="MaBuy Assistant API",
+    description="Pages of the assistant, habits, journal and media lounge. No forecasts, no trading.",
+    version="3.0.0",
 )
 
-# Global Singleton Services (Dependency Injection)
 access_policy_service = AccessPolicyService()
 usage_tracker = SQLiteTracker(db_path="data/mabuy_prod.db")
-base_ml_engine = BaselineGBDTModelEngine()
-ml_engine = TitanModelEngineDecorator(base_ml_engine)
-
-get_prediction_use_case = GetPredictionUseCase(
-    access_policy_service=access_policy_service,
-    usage_tracker=usage_tracker,
-    ml_engine=ml_engine
-)
-
-model_registry = ModelRegistry()
-data_fetcher = CryptoDataFetcher()
-feature_pipeline = CryptoFeaturePipeline()
-drift_detector = DataDriftDetector()
-macro_data_pipeline = MacroDataPipeline()
-mainvest_forecaster = MaInvestMacroForecaster()
-portfolio_optimizer = PortfolioOptimizer()
-maia_copilot_service = MaIACopilotEngine()
-
-# Register default baseline models in registry upon startup
-model_registry.register_model(
-    model_name="MaBuy-GBDT-Baseline",
-    version="v1.0.0",
-    artifact_path="models/baseline_gbdt_BTCUSDT_1h.joblib",
-    model_type="GBDT",
-    metrics={"mean_directional_accuracy": 0.5039, "sharpe_ratio": -0.87},
-    symbol="BTCUSDT",
-    set_active=True
-)
-model_registry.register_model(
-    model_name="MaBuy-Titan-Attention-LSTM",
-    version="v2.0.0",
-    artifact_path="models/pytorch_attention_lstm_BTCUSDT_1h.pt",
-    model_type="PyTorch-LSTM",
-    metrics={"mean_directional_accuracy": 0.4914, "sharpe_ratio": 0.27},
-    symbol="BTCUSDT",
-    set_active=True
-)
-
-
-# Pydantic Request / Response Schemas
-class PredictionApiRequest(BaseModel):
-    user_id: str = Field(..., example="trader_user_101")
-    symbol: str = Field(..., example="BTCUSDT")
-    tier: str = Field(..., example="pro", description="Subscription tier: free, amateur, pro, or titan")
-    timeframe: str = Field("1h", example="1h")
-
-
-class PredictionApiResponse(BaseModel):
-    symbol: str
-    current_price: float
-    predicted_target_price: float
-    predicted_log_return: float
-    direction: str
-    confidence_score: float
-    volatility_estimate: float
-    timeframe: str = Field("1h", example="1h")
-    personal_recommendation: Optional[str] = None
-    sentiment_score: Optional[float] = None
-    news_summary: Optional[str] = None
-    model_version: str
-    tier_applied: str
-
-
-from contextlib import closing
 
 @app.get("/health", tags=["System"])
 @app.get("/healthz", tags=["System"])
@@ -158,352 +55,9 @@ def health_check():
         "status": "healthy",
         "database": db_status,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
-        "service": "MaBuy ML Engine API",
-        "active_models": model_registry.manifest.get("active_models", {})
+        "service": "MaBuy Assistant API",
     }
 
-
-@app.post("/api/v1/predictions", response_model=PredictionApiResponse, tags=["Predictions"])
-def get_crypto_prediction(request: PredictionApiRequest):
-    """
-    Core Prediction Endpoint:
-    Enforces user subscription tier rules, daily quotas, asset access guards,
-    and returns tailored ML model predictions.
-    """
-    try:
-        tier_enum = SubscriptionTier(request.tier.lower())
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid tier '{request.tier}'. Valid tiers: free, amateur, pro, titan."
-        )
-
-    domain_request = PredictionRequest(
-        user_id=request.user_id,
-        symbol=request.symbol.upper(),
-        tier=tier_enum,
-        timeframe=request.timeframe
-    )
-
-    try:
-        result = get_prediction_use_case.execute(domain_request)
-        return PredictionApiResponse(
-            symbol=result.symbol,
-            current_price=result.current_price,
-            predicted_target_price=result.predicted_target_price,
-            predicted_log_return=result.predicted_log_return,
-            direction=result.direction,
-            confidence_score=result.confidence_score,
-            volatility_estimate=result.volatility_estimate,
-            timeframe=getattr(result, "timeframe", "1h"),
-            personal_recommendation=result.personal_recommendation,
-            sentiment_score=result.sentiment_score,
-            news_summary=result.news_summary,
-            model_version=result.model_version,
-            tier_applied=result.tier_applied.value
-        )
-    except AssetNotAllowedException as e:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
-    except DailyLimitExceededException as e:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Prediction error: {str(e)}")
-
-
-class MaIAAskRequest(BaseModel):
-    user_id: str = Field("anonymous", example="100000001")
-    query: str = Field(..., example="Что думаешь по SOL на споте?")
-    persona: str = Field("quant", example="quant", description="quant, zen, tsundere, titan")
-    deposit: Optional[float] = Field(500.0, example=500.0)
-
-
-class MaIAAskResponse(BaseModel):
-    text: str
-    oled_expression: str
-    persona: str
-    provider_used: str
-    target_symbol: Optional[str] = None
-    latency_ms: float
-
-
-@app.post("/api/v1/maia/ask", response_model=MaIAAskResponse, tags=["MaIA AI Companion"])
-async def ask_maia_endpoint(req: MaIAAskRequest):
-    """
-    MaIA AI Companion Endpoint:
-    Generates tailored Zero-Hallucination responses using multi-provider LLMs & Quant RAG.
-    """
-    try:
-        persona_enum = PersonaType(req.persona.lower())
-    except ValueError:
-        persona_enum = PersonaType.QUANT
-
-    dep = req.deposit or 500.0
-    res = await maia_copilot_service.generate_response(
-        query=req.query,
-        persona=persona_enum,
-        user_deposit=dep,
-        session_id=req.user_id
-    )
-    return MaIAAskResponse(
-        text=res.text,
-        oled_expression=res.oled_expression,
-        persona=res.persona.value,
-        provider_used=res.provider_used,
-        target_symbol=res.target_symbol,
-        latency_ms=res.latency_ms
-    )
-
-
-@app.get("/api/v1/mlops/drift", tags=["MLOps"])
-def check_data_drift(symbol: str = "BTCUSDT", candle_limit: int = 500):
-    """
-    MLOps Data Drift Endpoint:
-    Evaluates Kolmogorov-Smirnov test and Population Stability Index (PSI)
-    between reference historical dataset and recent market candles.
-    """
-    raw_df = data_fetcher.fetch_ohlcv(symbol=symbol, limit=candle_limit)
-    X_matrix, _, feature_names = feature_pipeline.transform(raw_df)
-
-    split_idx = len(X_matrix) // 2
-    reference_data = X_matrix[:split_idx]
-    current_data = X_matrix[split_idx:]
-
-    summary, df_report = drift_detector.detect_feature_drift(reference_data, current_data, feature_names)
-
-    return {
-        "symbol": symbol.upper(),
-        "summary": summary,
-        "drift_details": df_report.to_dict(orient="records")
-    }
-
-
-@app.get("/api/v1/user/{user_id}/stats", tags=["Users"])
-def get_user_stats(user_id: str):
-    """
-    Returns user's virtual balance, tier, and paper trading statistics for the Web App.
-    """
-    try:
-        balance = usage_tracker.get_virtual_balance(user_id)
-        stats = usage_tracker.get_paper_trading_stats(user_id)
-        
-        # Adapt keys for frontend
-        if "winrate" in stats:
-            stats["win_rate"] = stats.pop("winrate") / 100.0
-        else:
-            stats["win_rate"] = 0.0
-            
-        open_trades = usage_tracker.get_open_paper_trades(user_id)
-        stats["active_trades"] = len(open_trades)
-        
-        tier_data = usage_tracker.get_user_tier_data(user_id)
-        tier = tier_data[0].value if tier_data else "titan" # Give free web users Titan limit
-        
-        return {
-            "user_id": user_id,
-            "tier": tier,
-            "virtual_balance": balance,
-            "paper_trading": stats
-        }
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-@app.get("/api/v1/stats/summary", tags=["Stats"])
-def get_stats_summary():
-    """Returns comprehensive real-time community, trading performance, and telemetry metrics."""
-    import sqlite3, os
-    from src.infrastructure.data_fetchers.data_circuit_breaker import DataCircuitBreaker
-    
-    total_users = 1
-    pro_users = 0
-    total_signals = 0
-    tp_hits = 0
-    sl_hits = 0
-    win_rate = 0.0
-    recent_signals = []
-    
-    try:
-        # Ensure owner 100000001 is granted PRO tier in DB
-        usage_tracker.set_user_tier("100000001", SubscriptionTier.PRO, time.time() + 3650 * 86400.0)
-        
-        with sqlite3.connect(usage_tracker.db_path) as conn:
-            c = conn.cursor()
-            c.execute('''
-                SELECT COUNT(DISTINCT user_id) FROM (
-                    SELECT user_id FROM user_languages
-                    UNION
-                    SELECT user_id FROM user_subscriptions
-                    UNION
-                    SELECT user_id FROM daily_usage
-                )
-                WHERE user_id GLOB '[0-9]*' AND user_id NOT IN ('broadcast', 'v4_test_user_2', 'test_user')
-            ''')
-            res = c.fetchone()
-            total_users = res[0] if res and res[0] else 1
-            
-            c.execute("SELECT COUNT(*) FROM user_subscriptions WHERE tier != 'free' AND expires_at > ? AND user_id GLOB '[0-9]*'", (int(time.time()),))
-            res_pro = c.fetchone()
-            pro_users = res_pro[0] if res_pro and res_pro[0] is not None else 1
-            
-            total_users = max(total_users, pro_users)
-            
-            # Count signals from signal_log (primary) or verified_signals_log (Rule of 3 Whales)
-            try:
-                c.execute("SELECT COUNT(*) FROM signal_log")
-                row_sig = c.fetchone()
-                total_signals = row_sig[0] if row_sig and row_sig[0] else 0
-            except Exception:
-                total_signals = 0
-
-            if total_signals == 0:
-                c.execute("SELECT COUNT(*) FROM verified_signals_log")
-                res_sig = c.fetchone()
-                total_signals = res_sig[0] if res_sig and res_sig[0] else 0
-
-            # Count winrate from genuine closed trades in paper_trades
-            try:
-                c.execute("SELECT COUNT(*), SUM(CASE WHEN pnl_usd > 0 THEN 1 ELSE 0 END) FROM paper_trades WHERE status = 'CLOSED'")
-                row_pt = c.fetchone()
-                if row_pt and row_pt[0] and row_pt[0] > 0:
-                    closed_total = row_pt[0]
-                    tp_hits = row_pt[1] or 0
-                    sl_hits = closed_total - tp_hits
-                    win_rate = round((tp_hits / closed_total) * 100.0, 1)
-                else:
-                    c.execute("SELECT COUNT(*) FROM verified_signals_log WHERE status = 'HIT_TP'")
-                    tp_res = c.fetchone()
-                    tp_hits = tp_res[0] if tp_res and tp_res[0] else 0
-                    c.execute("SELECT COUNT(*) FROM verified_signals_log WHERE status = 'HIT_SL'")
-                    sl_res = c.fetchone()
-                    sl_hits = sl_res[0] if sl_res and sl_res[0] else 0
-                    closed_total = tp_hits + sl_hits
-                    if closed_total > 0:
-                        win_rate = round((tp_hits / closed_total) * 100.0, 1)
-            except Exception:
-                win_rate = 0.0
-                
-            # Fetch 5 latest signals
-            c.execute("""
-                SELECT symbol, direction, entry_price, target_price, stop_loss, status, exit_price, confidence_score, created_at 
-                FROM verified_signals_log 
-                ORDER BY id DESC LIMIT 5
-            """)
-            for row in c.fetchall():
-                sym, dirn, entry, target, sl, st, exit_p, conf, created = row
-                pnl = 0.0
-                if exit_p and entry:
-                    pnl = ((exit_p - entry) / entry * 100.0) if dirn == 'BULLISH' else ((entry - exit_p) / entry * 100.0)
-                recent_signals.append({
-                    "symbol": sym,
-                    "direction": dirn,
-                    "entry_price": entry,
-                    "target_price": target,
-                    "stop_loss": sl,
-                    "status": st,
-                    "exit_price": exit_p,
-                    "pnl_pct": round(pnl, 2),
-                    "confidence": round(conf, 1),
-                    "created_at": created
-                })
-    except Exception as e:
-        total_users = 1
-
-    cb_binance = DataCircuitBreaker.get_instance("binance").state.value
-    cb_rss = DataCircuitBreaker.get_instance("rss").state.value
-
-    return {
-        "total_users": total_users,
-        "pro_users": pro_users,
-        "free_users": max(0, total_users - pro_users),
-        "total_signals": total_signals,
-        "tp_hits": tp_hits,
-        "sl_hits": sl_hits,
-        "win_rate_pct": win_rate,
-        "max_risk_cap": "4.5%",
-        "drawdown_breaker": "-7.5%",
-        "engine_version": "MaBuy V4.1 Titan",
-        "circuit_breakers": {
-            "binance": cb_binance,
-            "rss": cb_rss
-        },
-        "recent_signals": recent_signals
-    }
-
-@app.get("/api/v1/leaderboard", tags=["Leaderboard"])
-def get_live_leaderboard():
-    """Returns top virtual trading leaderboard rankings based on genuine database ledger balances."""
-    import sqlite3
-    rankings = []
-    try:
-        with sqlite3.connect(usage_tracker.db_path) as conn:
-            c = conn.cursor()
-            c.execute("""
-                SELECT p.user_id, COALESCE(p.nickname, 'Trader_' || substr(p.user_id, -4)), 
-                       COALESCE(b.usd_balance, 10000.0) 
-                FROM user_profiles p
-                LEFT JOIN virtual_balances b ON p.user_id = b.user_id
-                WHERE p.user_id GLOB '[0-9]*' AND p.user_id NOT IN ('broadcast', 'test_user', 'v4_test_user_2')
-                ORDER BY b.usd_balance DESC LIMIT 10
-            """)
-            rows = c.fetchall()
-            for i, r in enumerate(rows, 1):
-                bal = float(r[2])
-                roi = round(((bal - 10000.0) / 10000.0) * 100.0, 2)
-                rankings.append({
-                    "rank": i,
-                    "nickname": r[1],
-                    "balance": round(bal, 2),
-                    "roi_pct": roi
-                })
-    except Exception:
-        pass
-
-    return {"leaderboard": rankings, "total_participants": len(rankings)}
-
-from fastapi.responses import FileResponse, HTMLResponse
-
-@app.get("/api/v1/signals/{symbol}/history", tags=["Predictions"])
-def get_signal_history(symbol: str, limit: int = 100):
-    """Returns historical ML signals for chart plotting on the frontend."""
-    signals = usage_tracker.get_recent_ml_signals(symbol.upper(), limit)
-    return {"symbol": symbol.upper(), "history": signals}
-
-@app.websocket("/api/v1/signals/{symbol}/stream")
-async def websocket_signal_endpoint(websocket: WebSocket, symbol: str):
-    """
-    WebSocket endpoint that pushes ML signals to the frontend.
-    Pushes every 3-5 seconds (heartbeat) or instantly upon state change.
-    """
-    await websocket.accept()
-    queue = broadcaster.subscribe()
-    
-    # Send the latest signal immediately upon connection
-    latest = get_latest_signal()
-    if latest:
-        await websocket.send_json({"type": "initial", "data": latest.model_dump()})
-        
-    try:
-        while True:
-            try:
-                # Wait for an instant trigger from the queue (timeout = Heartbeat Interval, e.g., 3.0s)
-                payload = await asyncio.wait_for(queue.get(), timeout=3.0)
-                # payload is {"signal": MLSignalResponse, "is_instant": True}
-                signal_resp = payload["signal"]
-                await websocket.send_json({
-                    "type": "instant_update" if payload.get("is_instant") else "update",
-                    "data": signal_resp.model_dump()
-                })
-            except asyncio.TimeoutError:
-                # Heartbeat triggered (no instant update in 3 seconds)
-                latest = get_latest_signal()
-                if latest:
-                    await websocket.send_json({
-                        "type": "heartbeat",
-                        "data": latest.model_dump()
-                    })
-    except WebSocketDisconnect:
-        pass
-    finally:
-        broadcaster.unsubscribe(queue)
 
 # Mount static files and 3D models safely
 for pdir in ["public", "/root/mabuy2/public"]:
@@ -515,7 +69,7 @@ for pdir in ["public", "/root/mabuy2/public"]:
             if os.path.exists(models_dir):
                 app.mount("/models", StaticFiles(directory=models_dir), name="models_dir")
             break
-        except Exception as e:
+        except Exception:
             pass
 
 
@@ -532,15 +86,6 @@ async def serve_assistant_page():
 async def serve_assistant_core():
     """Serves the calculations used by the assistant page."""
     return FileResponse(os.path.join("public", "assistant-core.js"), media_type="text/javascript")
-
-@app.get("/calculator", response_class=FileResponse)
-@app.get("/calc", response_class=FileResponse)
-async def serve_calculator_page():
-    """Serves the standalone Safe-Leverage & Kelly Web Calculator."""
-    calc_path = os.path.join("public", "calculator.html")
-    if os.path.exists(calc_path):
-        return FileResponse(calc_path)
-    raise HTTPException(status_code=404, detail="Calculator page not found")
 
 # --- HABIT TRACKER & MULTIMEDIA JOURNAL SCHEMAS ---
 
@@ -606,121 +151,7 @@ if os.path.exists(VAULT_MEDIA_DIR):
     except Exception:
         pass
 
-# --- MAINVEST API ENDPOINTS ---
-
-@app.get("/api/v1/mainvest/macro/snapshot", tags=["MaInvest Investment Engine"])
-def get_mainvest_macro_snapshot_endpoint(symbol: str = Query("BTC", description="Ticker symbol e.g. BTC, ETH, SOL")):
-    """Returns 100% real Mayer Multiple (Price/SMA200), 50 EMA, 365d high/low, realized volatility."""
-    try:
-        snapshot = macro_data_pipeline.get_macro_snapshot(symbol=symbol)
-        return {"status": "success", "data": snapshot}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch macro snapshot for {symbol}: {str(e)}")
-
-@app.get("/api/v1/mainvest/forecast", tags=["MaInvest Investment Engine"])
-def get_mainvest_forecast_endpoint(
-    symbol: str = Query("BTC", description="Ticker symbol"),
-    simulations: int = Query(500, ge=100, le=2000, description="Monte Carlo paths")
-):
-    """
-    Returns Merton Jump Diffusion Monte Carlo price corridors (30d, 90d, 365d P10, P50, P90),
-    expected CAGR, Halving cycle stage, and upside probability based on real daily candles.
-    """
-    try:
-        df = macro_data_pipeline.fetch_daily_candles(symbol, limit=365)
-        forecast = mainvest_forecaster.predict_investment_horizon(
-            symbol=symbol,
-            daily_candles_df=df,
-            num_simulations=simulations,
-            include_trajectory_samples=True
-        )
-        return {"status": "success", "data": forecast}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to compute investment horizon forecast for {symbol}: {str(e)}")
-
-PORTFOLIO_ASSUMPTIONS_NOTE = (
-    "Expected returns, volatilities and correlations are fixed built-in assumptions, "
-    "not live market data and not a forecast."
-)
-
-class MainvestOptimizeRequest(BaseModel):
-    assets: List[str] = ["BTC", "ETH", "SOL", "BNB"]
-    optimization_type: str = "max_sharpe"
-    risk_free_rate: float = 0.035
-    max_alt_weight: float = 0.35
-
-@app.post("/api/v1/mainvest/optimize", tags=["MaInvest Investment Engine"])
-def optimize_mainvest_portfolio_endpoint(req: MainvestOptimizeRequest):
-    """
-    Runs Markowitz Efficient Frontier optimization (Max Sharpe / Min Variance)
-    on the fixed return and volatility assumptions of PortfolioOptimizer, not on live data.
-    """
-    try:
-        if req.optimization_type == "min_variance":
-            res = PortfolioOptimizer.optimize_min_variance(
-                assets=req.assets,
-                max_alt_weight=req.max_alt_weight,
-                risk_free_rate=req.risk_free_rate
-            )
-            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
-        elif req.optimization_type == "frontier":
-            res = PortfolioOptimizer.compute_efficient_frontier(
-                assets=req.assets,
-                max_alt_weight=req.max_alt_weight,
-                risk_free_rate=req.risk_free_rate
-            )
-            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
-        else:
-            res = PortfolioOptimizer.optimize_max_sharpe(
-                assets=req.assets,
-                max_alt_weight=req.max_alt_weight,
-                risk_free_rate=req.risk_free_rate
-            )
-            return {"status": "success", "data": res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Portfolio optimization failed: {str(e)}")
-
-@app.get("/api/v1/mainvest/dca-simulate", tags=["MaInvest Investment Engine"])
-def simulate_mainvest_dca_endpoint(
-    weekly_usd: float = Query(50.0, ge=5.0, le=5000.0),
-    years: float = Query(2.0, ge=0.5, le=5.0),
-    symbol: str = Query("BTC")
-):
-    """
-    Simulates Dollar-Cost Averaging on returns generated from built-in assumptions,
-    producing quantile bands (P10, P50, P90) and compound wealth growth.
-    """
-    try:
-        clean_sym = SymbolNormalizer.normalize(symbol).removesuffix("USDT")
-        dca_res = PortfolioOptimizer.simulate_dca(
-            weekly_investment_usd=weekly_usd,
-            horizon_years=years,
-            portfolio_weights={clean_sym: 1.0},
-            n_simulations=1000
-        )
-        return {"status": "success", "data": dca_res.to_dict(), "assumptions": PORTFOLIO_ASSUMPTIONS_NOTE}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"DCA simulation failed: {str(e)}")
-
-@app.get("/api/v1/mainvest/stress-test", tags=["MaInvest Investment Engine"])
-def stress_test_mainvest_portfolio_endpoint(
-    assets: str = Query("BTC:0.5,ETH:0.3,SOL:0.2", description="Comma separated asset:weight pairs")
-):
-    """
-    Runs historical crash stress testing against FTX, COVID Dump, Luna, China Ban, Crypto Winter.
-    """
-    try:
-        weights = {}
-        for part in assets.split(","):
-            if ":" in part:
-                k, v = part.split(":", 1)
-                weights[k.strip().upper().removesuffix("USDT")] = float(v.strip())
-        if not weights:
-            weights = {"BTC": 1.0}
-        stress_res = PortfolioOptimizer.run_stress_tests(portfolio_weights=weights)
-        return {"status": "success", "data": stress_res.to_dict()}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Stress test failed: {str(e)}")
+# --- HABITS API ENDPOINTS ---
 
 @app.get("/habits", response_class=HTMLResponse, tags=["Telegram WebApp"])
 def serve_habits_webapp():
@@ -875,133 +306,12 @@ async def upload_journal_media_endpoint(user_id: str = Form(...), file: UploadFi
     }
 
 
-# --- QUANT DASHBOARD API (a value that is not available is null, never an example number) ---
-
-def _resolve_advisories_path() -> Optional[str]:
-    for p in ["/root/mabuy2/models/research_advisories.jsonl", "models/research_advisories.jsonl"]:
-        if os.path.exists(p):
-            return p
-    return None
-
-def _fetch_live_advisories(limit: int = 8) -> List[Dict[str, Any]]:
-    adv_path = _resolve_advisories_path()
-    if not adv_path or not os.path.exists(adv_path):
-        return []
-
-    advisories = []
-    try:
-        with open(adv_path, "r", encoding="utf-8") as f:
-            lines = [line.strip() for line in f if line.strip()]
-        
-        for line in reversed(lines[-limit:]):
-            try:
-                row = json.loads(line)
-                rec = row.get("recommendation", {})
-                advisories.append({
-                    "sha256": row.get("audit_sha256", "")[:12] + "..." + row.get("audit_sha256", "")[-6:],
-                    "full_sha256": row.get("audit_sha256", ""),
-                    "generated_at": row.get("generated_at", "")[:19].replace("T", " "),
-                    "strategy_health": rec.get("strategy_health", "MONITORED"),
-                    "confidence": round(float(rec.get("confidence", 0.5)), 2),
-                    "justification": rec.get("mathematical_justification", "")[:280] + ("..." if len(rec.get("mathematical_justification", "")) > 280 else ""),
-                    "full_justification": rec.get("mathematical_justification", ""),
-                    "risk_controls": rec.get("risk_controls", []),
-                    "model": row.get("model_execution", {}).get("model", "gpt-6-astra")
-                })
-            except Exception:
-                continue
-    except Exception as e:
-        logger.warning(f"Error reading live advisories in dashboard API: {e}")
-    return advisories
-
-def _format_dashboard_time(iso_str: Optional[str]) -> str:
-    if not iso_str:
-        return "--:--"
-    try:
-        if "T" in iso_str:
-            t = iso_str.split("T")[1]
-            return t[:5]
-        parts = iso_str.split(" ")
-        if len(parts) > 1:
-            return parts[1][:5]
-        return iso_str[:5]
-    except Exception:
-        return "--:--"
-
-def _closed_trade_stats(cur: sqlite3.Cursor, table: str) -> Dict[str, Any]:
-    """Counts of closed trades in signal_log or paper_trades. Ratios are None until they are defined."""
-    cur.execute(f"""
-        SELECT COUNT(*),
-               COALESCE(SUM(status='CLOSED' AND pnl_usd > 0), 0),
-               COALESCE(SUM(status='CLOSED' AND pnl_usd < 0), 0),
-               COALESCE(SUM(CASE WHEN status='CLOSED' AND pnl_usd > 0 THEN pnl_usd END), 0.0),
-               COALESCE(SUM(CASE WHEN status='CLOSED' AND pnl_usd < 0 THEN -pnl_usd END), 0.0)
-        FROM {table}
-    """)
-    logged, wins, losses, gross_profit, gross_loss = cur.fetchone()
-    closed = wins + losses
-    payoff = (gross_profit / wins) / (gross_loss / losses) if wins and losses else None
-    return {
-        "total_logged": logged,
-        "total_closed": closed,
-        "wins": wins,
-        "losses": losses,
-        "win_rate_pct": round(wins / closed * 100.0, 1) if closed else None,
-        "profit_factor": round(gross_profit / gross_loss, 2) if gross_loss > 0 else None,
-        "gross_profit": round(gross_profit, 2),
-        "gross_loss": round(gross_loss, 2),
-        "net_pnl": round(gross_profit - gross_loss, 2),
-        "payoff_ratio": round(payoff, 2) if payoff is not None else None,
-    }
-
-def _fetch_live_stats(db_path: str) -> Dict[str, Any]:
-    """Trade statistics of the signal log and the paper account. A table that cannot be read gives nulls."""
-    fields = ("total_logged", "total_closed", "wins", "losses", "win_rate_pct", "profit_factor",
-              "gross_profit", "gross_loss", "net_pnl", "payoff_ratio")
-    stats = {table: dict.fromkeys(fields) for table in ("signal_log", "paper_trades")}
-    if os.path.exists(db_path):
-        with sqlite3.connect(db_path, timeout=5.0) as conn:
-            for table in stats:
-                try:
-                    stats[table] = _closed_trade_stats(conn.cursor(), table)
-                except sqlite3.Error as e:
-                    logger.warning(f"Error reading {table} stats: {e}")
-    return {**stats["signal_log"], "paper_portfolio": stats["paper_trades"]}
-
-def _fetch_equity_history() -> Dict[str, Any]:
-    """Cumulative realized PnL over closed signals. Empty while no trade has been closed."""
-    labels: List[str] = []
-    values: List[float] = []
-    db_path = resolve_db_path()
-    if os.path.exists(db_path):
-        try:
-            with sqlite3.connect(db_path, timeout=5.0) as conn:
-                rows = conn.execute("""
-                    SELECT signal_time, pnl_usd FROM signal_log
-                    WHERE status = 'CLOSED' AND pnl_usd IS NOT NULL
-                    ORDER BY id ASC
-                """).fetchall()
-            total = 0.0
-            for signal_time, pnl in rows:
-                total += float(pnl)
-                labels.append(str(signal_time)[5:16].replace("T", " "))
-                values.append(round(total, 2))
-        except sqlite3.Error as e:
-            logger.warning(f"Error fetching equity history: {e}")
-    return {"kind": "cumulative_realized_pnl_usd", "labels": labels, "data": values}
-
-def _realized_drawdown_pct(balance: Optional[float], cumulative_pnl: List[float]) -> Optional[float]:
-    """Fall of the realized balance from its highest point, in percent of that point."""
-    if balance is None or not cumulative_pnl:
-        return None
-    peak_gain = max(0.0, max(cumulative_pnl))
-    peak_balance = balance - cumulative_pnl[-1] + peak_gain
-    return (peak_gain - cumulative_pnl[-1]) / peak_balance * 100.0 if peak_balance > 0 else None
+# --- MEDIA LOUNGE AND 3D PAGE ---
 
 @app.get("/mobile", response_class=HTMLResponse, tags=["Mobile Client"])
 @app.head("/mobile", response_class=HTMLResponse, tags=["Mobile Client"])
 def serve_mobile_client():
-    """Serves the MaBuy Mobile Client App (Astra Architecture)."""
+    """Serves the media lounge page."""
     candidates = [
         "/root/mabuy2/public/mobile_client.html",
         os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "public", "mobile_client.html")),
@@ -1013,98 +323,10 @@ def serve_mobile_client():
             return FileResponse(p)
     return HTMLResponse("<h1>Mobile Client loading...</h1>")
 
-@app.get("/api/v1/dashboard/state", tags=["Quant Dashboard"])
-def get_dashboard_state():
-    """Returns live consolidated quantitative metrics, open positions, win rate, profit factor, and audited signals."""
-    signals_data = []
-    db_path = resolve_db_path()
-    
-    try:
-        if os.path.exists(db_path):
-            conn = sqlite3.connect(db_path)
-            conn.row_factory = sqlite3.Row
-            cur = conn.cursor()
-            cur.execute("""
-                SELECT signal_time, symbol, direction, confidence, entry_price, exit_price, pnl_usd, status, signal_hash
-                FROM signal_log
-                ORDER BY id DESC
-                LIMIT 25
-            """)
-            rows = cur.fetchall()
-            for r in rows:
-                pnl = r["pnl_usd"]
-                pnl_str = f"+${pnl:.2f}" if pnl and pnl > 0 else (f"-${abs(pnl):.2f}" if pnl and pnl < 0 else ("$0.00" if pnl is not None else "-"))
-                signals_data.append({
-                    "time": _format_dashboard_time(r["signal_time"]),
-                    "sym": r["symbol"],
-                    "dir": r["direction"],
-                    "conf": f"{r['confidence']*100:.1f}%" if r["confidence"] and r["confidence"] <= 1.0 else f"{r['confidence']:.1f}%",
-                    "entry": f"${r['entry_price']:,.2f}" if r["entry_price"] else "-",
-                    "exit": f"${r['exit_price']:,.2f}" if r["exit_price"] else "-",
-                    "pnl": pnl_str,
-                    "status": r["status"] or "CLOSED",
-                    "hash": (r["signal_hash"][:8] + "..." + r["signal_hash"][-4:]) if r["signal_hash"] else "---"
-                })
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Error querying dashboard state from SQLite: {e}")
-
-    account = get_account_state(db_path)
-    equity_hist = _fetch_equity_history()
-    live_stats = _fetch_live_stats(db_path)
-    drawdown = _realized_drawdown_pct(account["balance"], equity_hist["data"])
-
-    return {
-        "status": "success",
-        "account_source": account["source"],
-        "balance": account["balance"],
-        "equity": account["equity"],
-        "free_margin": account["free_margin"],
-        "positions": account["positions"],
-        "signals": signals_data,
-        "engine": "MaBuy V5.2 Renaissance Titan",
-        "daemon": get_daemon_status(),
-        "risk_gates": get_risk_gates("BTC"),
-        "advisories": _fetch_live_advisories(limit=8),
-        "equity_history": equity_hist,
-        "win_rate_pct": live_stats["win_rate_pct"],
-        "profit_factor": live_stats["profit_factor"],
-        "wins": live_stats["wins"],
-        "losses": live_stats["losses"],
-        "total_closed": live_stats["total_closed"],
-        "total_logged": live_stats["total_logged"],
-        "gross_profit": live_stats["gross_profit"],
-        "gross_loss": live_stats["gross_loss"],
-        "net_pnl": live_stats["net_pnl"],
-        "payoff_ratio": live_stats["payoff_ratio"],
-        "paper_stats": live_stats["paper_portfolio"],
-        "drawdown": f"{drawdown:.2f}%" if drawdown is not None else None,
-        "timestamp_epoch": time.time(),
-        "server_time_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
-    }
-
-
-@app.get("/api/v1/dashboard/advisories", tags=["Quant Dashboard"])
-def get_dashboard_advisories(limit: int = 25):
-    """Returns historical Astra forensic research advisories."""
-    return {
-        "status": "success",
-        "advisories": _fetch_live_advisories(limit=limit),
-        "total_returned": len(_fetch_live_advisories(limit=limit))
-    }
-
-@app.get("/api/v1/dashboard/equity-curve", tags=["Quant Dashboard"])
-def get_dashboard_equity_curve():
-    """Returns historical equity curve points."""
-    return {
-        "status": "success",
-        "equity_curve": _fetch_equity_history()
-    }
-
 @app.get("/maya-3d", response_class=HTMLResponse, tags=["3D Experience"])
 @app.get("/maya", response_class=HTMLResponse, tags=["3D Experience"])
 def get_maya_3d_experience():
-    """Serves the surreal 3D WebGL experience featuring Maya and the Quant Citadel."""
+    """Serves the decorative 3D scene. It shows no market data."""
     candidates = [
         "/root/mabuy2/public/maya_experience.html",
         os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "public", "maya_experience.html")),
@@ -1117,6 +339,4 @@ def get_maya_3d_experience():
     return HTMLResponse(content="<h1>Maya 3D Experience not found</h1>", status_code=404)
 
 
-# --- MaBuy Mobile API Gateway (Astra Spec) ---
-from src.presentation.api.mobile_gateway import mobile_router
 app.include_router(mobile_router, prefix="/api/v1/mobile", tags=["Mobile Gateway"])

@@ -40,7 +40,7 @@ class AntiTiltJournalService:
     TAG_PROPERTIES = {
         "FOLLOWED_PLAN": {"name": "✅ Следование плану 100%", "score_delta": +5, "is_tilt": False},
         "EARLY_EXIT": {"name": "⏳ Ранний выход из страха", "score_delta": -5, "is_tilt": False},
-        "FOMO_ENTRY": {"name": "⚠️ FOMO вход без сигнала", "score_delta": -15, "is_tilt": True},
+        "FOMO_ENTRY": {"name": "⚠️ Вход без плана, FOMO", "score_delta": -15, "is_tilt": True},
         "OVERLEVERAGED": {"name": "🚨 Превышение плеча / риск-лимита", "score_delta": -20, "is_tilt": True},
         "REVENGE_TRADE": {"name": "🔥 Revenge-трейд (Попытка отыграться)", "score_delta": -25, "is_tilt": True}
     }

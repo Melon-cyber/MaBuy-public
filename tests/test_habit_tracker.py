@@ -201,13 +201,17 @@ def test_fastapi_habit_and_journal_endpoints():
 def test_telegram_bot_habit_handlers():
     """Tests Telegram bot /habit, toggle, and morning/evening push messages."""
     bot = MaBuyTelegramBot()
+    bot.habits_url = ""
     user_id = "100000001"
 
     # 1. Handle /habit command
     text, markup = bot.handle_habits(user_id)
     assert "ТРЕКЕР ПРИВЫЧЕК" in text
     assert "inline_keyboard" in markup
-    assert any("WebApp" in btn.get("text", "") for row in markup["inline_keyboard"] for btn in row)
+    # The page button appears only when the address of the habits page is configured.
+    assert not any("web_app" in btn for row in markup["inline_keyboard"] for btn in row)
+    bot.habits_url = "https://example.com/habits"
+    assert any("web_app" in btn for row in bot.handle_habits(user_id)[1]["inline_keyboard"] for btn in row)
 
     # 2. Handle /journal command
     j_text, j_markup = bot.handle_journal(user_id)

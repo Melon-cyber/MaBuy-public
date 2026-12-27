@@ -60,9 +60,8 @@ with open("data/mabuy_prod.db", "wb") as f_out:
 print("✅ База данных успешно восстановлена и готова к работе!")
 ```
 
-### Шаг 5: Запустите демона и бота
+### Шаг 5: Запустите бота
 ```bash
-python scripts/auto_trader_daemon.py
 python scripts/launch_aiogram_bot.py
 ```
 Вся история сделок, подписки пользователей и статистика полностью восстановлены!

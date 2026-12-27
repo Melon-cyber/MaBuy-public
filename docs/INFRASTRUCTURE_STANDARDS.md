@@ -1,5 +1,7 @@
 # 🏛️ MaBuy Infrastructure & Reliability Standards (DevOps & Infra)
 
+> **Старый документ.** Торговый демон, сигналы и исполнение ордеров убраны из проекта в декабре 2026 года. Разделы о них оставлены как история.
+
 > **Статус:** ДЕЙСТВУЮЩИЙ СТАНДАРТ (Утверждено директивой CEO от 19.08.2026)  
 > **Зона ответственности:** DevOps & Infrastructure, High-Availability, Database Reliability  
 > **Целевой SLA/Uptime:** 99.99% (Zero-Downtime 24/7)

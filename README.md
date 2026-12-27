@@ -1,17 +1,16 @@
 # MaBuy
 
-MaBuy is a personal research and engineering project on cryptocurrency perpetual futures (BTC, ETH and SOL on Binance USD-M). It includes:
-- a Python trading and research codebase;
-- a Telegram bot;
-- a FastAPI backend;
+MaBuy is a trader's assistant for cryptocurrency perpetual futures (BTC, ETH and SOL on Binance USD-M). It helps to size a position and to keep discipline. **It gives no price forecasts and no signals, and it cannot place orders.** It includes:
 - a web assistant (risk calculator, paper account, trade journal);
-- an Expo mobile client.
+- a Telegram bot (risk calculator, discipline journal, diary, habits, an LLM companion);
+- a FastAPI backend (habits, journal, media lounge);
+- an offline research library (models, risk services, backtests) that the assistant does not use.
 
 **Status: research and development. No client capital is managed, and no profitability is claimed.**
 
 ## What this repository is, and what it is not
 
-- **It is a working codebase:** feature engineering, risk gates, model-training code, a Telegram bot and an API, with a pytest suite.
+- **It is a working codebase:** a web page, a Telegram bot, an API and an offline research library, with a pytest suite.
 - **It is not evidence of a profitable strategy.** No backtest or live result in this repository has been independently validated.
 - **Earlier long-form documents were removed from this public version:** a research paper, a risk manual, investor and pitch materials, and a self-assigned "score". Their headline numbers could not be reproduced.
 
@@ -19,27 +18,22 @@ The "5-year" backtest script (`scripts/run_5y_deep_backtest.py`) is a concrete e
 
 ## Architecture
 
-How the parts depend on each other. The diagram was drawn from the actual imports of the entry points. Dashed lines mark parts that are not working or not integrated.
+How the parts depend on each other. The diagram was drawn from the actual imports of the entry points.
 
 ```mermaid
 flowchart LR
-    BIN[("Binance public market data<br/>klines, funding")] --> FETCH["Data fetchers<br/>src/infrastructure/data_fetchers"]
-    FETCH --> ML["Models<br/>gradient boosting, PyTorch attention LSTM<br/>src/infrastructure/ml"]
-    FETCH --> RISK["Risk gates<br/>Hurst regime, funding crowding, volatility breaker,<br/>EVT tail risk, correlation<br/>src/domain/services"]
-    MLOPS["MLOps<br/>retraining, drift checks, purged walk-forward CV<br/>src/infrastructure/mlops"] --> ML
-    ML --> SIG["Signals and position sizing<br/>src/domain/services"]
-    RISK --> SIG
-    SIG --> BOT["Telegram bot<br/>scripts/launch_aiogram_bot.py"]
-    SIG --> API["FastAPI backend<br/>src/presentation/api/main.py"]
-    SIG --> DAEMON["Trading daemon<br/>scripts/auto_trader_daemon.py<br/>(paper trades by default)"]
-    DAEMON -.-> EXEC["Order execution on Binance futures<br/>src/infrastructure/execution<br/>(real orders off by default)"]
-    BOT --> LLM["LLM assistant<br/>src/infrastructure/llm"]
-    API --> DB[("SQLite<br/>src/infrastructure/persistence")]
-    BOT --> DB
-    API --> MOB["Expo mobile client<br/>mobile/"]
-    WEB["Web assistant<br/>public/index.html"] --> BIN
-    RUST["Rust core src/native/engine_core.rs<br/>(cdylib + ctypes bridge; Hurst & L2/OFI accelerated with Python fallback)"]
-    RUST --> RISK
+    BIN[("Binance public market data<br/>prices, candles, funding")] --> WEB["Web assistant<br/>public/index.html"]
+    BOT["Telegram bot<br/>scripts/launch_aiogram_bot.py"] --> PLAN["Risk plan<br/>src/domain/services/risk_plan.py"]
+    BOT --> LLM["LLM companion MaIA<br/>src/infrastructure/llm"]
+    BOT --> DB[("SQLite<br/>src/infrastructure/persistence")]
+    BOT -. "menu button" .-> WEB
+    API["FastAPI backend<br/>src/presentation/api"] --> DB
+    API --> PAGES["Habits, media lounge, 3D scene<br/>public/"]
+    subgraph LIB["Offline research library, not connected to the assistant"]
+        FETCH["Data fetchers"] --> ML["Models and MLOps<br/>gradient boosting, PyTorch LSTM"]
+        FETCH --> RISK["Risk and microstructure services<br/>src/domain/services"]
+        RUST["Rust core<br/>src/native"] --> RISK
+    end
 ```
 
 The web assistant reads market data directly from Binance's public API and does not use the FastAPI backend.
@@ -48,23 +42,19 @@ The web assistant reads market data directly from Binance's public API and does 
 
 | Path | Contents |
 |---|---|
-| `src/domain/` | Entities and about 50 domain services: risk gates (Hurst regime, funding crowding, volatility circuit breaker, correlation), sizing, signal logic |
+| `src/domain/` | The risk plan and discipline journal of the assistant, and the offline library of risk and microstructure services |
 | `src/native/` | Standalone Rust microstructure crate (`engine_core.rs`, `Cargo.toml`, `rust_bridge.py`, `bin/engine_cli.rs`, `parity/`); zero default deps, builds `cdylib`+`rlib` offline, 20 Rust unit tests + Python `ctypes` bridge with transparent Python fallback |
-| `src/infrastructure/` | Binance data fetchers, execution on Binance futures, SQLite persistence, ML (gradient boosting, PyTorch LSTM), MLOps, LLM client |
-| `src/application/`, `src/presentation/` | Use cases, the FastAPI app (`src/presentation/api/main.py`), the Telegram bot |
-| `scripts/` | Entry points: bot launcher, trading daemon, backtests, maintenance tools |
+| `src/infrastructure/` | SQLite persistence, LLM client, voice; offline library: Binance data fetchers, ML (gradient boosting, PyTorch LSTM), MLOps |
+| `src/presentation/` | The FastAPI app (`src/presentation/api/main.py`) and the Telegram bot |
+| `scripts/` | Bot launcher, site deployment, backtests, maintenance tools |
 | `tests/` | pytest suite |
-| `public/`, `api/` | Web assistant, older static pages and serverless functions (Vercel) |
-| `mobile/` | Expo / React Native client |
+| `public/` | Web assistant and the pages of the API: habits, media lounge, 3D scene |
 
 ## Safety
 
-The codebase contains modules that **can place real orders on Binance futures**:
-- `src/infrastructure/execution/binance_trader.py`;
-- `scripts/auto_trader_daemon.py`;
-- `scripts/emergency_close_all_binance.py`.
+The code that placed orders on Binance futures, the trading daemon and the storage of exchange keys were removed in December 2026, together with the forecasts, signals and subscriptions in the bot and the API. Nothing in the repository can open a position. The bot answers old commands such as `/predict` with a short note, and it does not read or store keys sent to it.
 
-In this public version real orders are **off by default** and need `REAL_TRADING_ENABLED=true`. Do not enable it. The trading logic has not been validated, and losses on leveraged futures can be larger than you expect.
+Databases created by an older version may still hold encrypted exchange keys in the table `user_api_keys`. Revoke such keys on the exchange.
 
 Never commit real keys. All credentials are read from environment variables; see `.env.example`.
 
@@ -84,9 +74,14 @@ Good to know:
 
 The calculations are in `public/assistant-core.js`. Run their tests with `node --test tests/web/*.mjs`.
 
-Earlier dashboard pages with signals and win rates were removed. The "signal" there was a plain indicator rule, and some pages showed hard-coded statistics when the server did not answer. The Telegram bot and the API still contain forecast features.
+Earlier dashboard pages with signals and win rates were removed. The "signal" there was a plain indicator rule, and some pages showed hard-coded statistics when the server did not answer.
 
-`api/maia.js` is a serverless function that forwards a question to the Groq LLM. The current page does not use it. It needs `GROQ_API_KEY` in the Vercel project settings and returns 503 without it.
+## Telegram bot
+
+`python scripts/launch_aiogram_bot.py` starts it; it needs `TELEGRAM_BOT_TOKEN`.
+- `/risk 60000 58800` returns the position size for an entry and a stop, with the same arithmetic as the web page. The risk in percent and a target can follow: `/risk 60000 58800 0.5 63000`.
+- `/deposit`, `/discipline`, `/journal`, `/habits` and `/stats_habits` keep the deposit, the log of slips, the diary and the habits.
+- `/ask` talks to MaIA, an LLM companion with several characters. It sees no prices or news, is instructed not to forecast, and says that it is unavailable when no provider answers. An LLM can still ignore its instructions, so do not trade on its words.
 
 ## Running locally
 
@@ -94,7 +89,7 @@ Earlier dashboard pages with signals and win rates were removed. The "signal" th
 python -m venv .venv
 .venv\Scripts\activate          # Windows; on Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # fill in only what you need; leave REAL_TRADING_ENABLED=false
+cp .env.example .env            # fill in only what you need
 python -m pytest -q
 ```
 
@@ -110,18 +105,18 @@ python src/native/parity/check_parity.py --bench
 
 `HurstRegimeService.calculate_hurst_rs` and `HurstRegimeDetector.calculate_hurst_from_prices` automatically use the compiled Rust `cdylib` when present and fall back transparently to pure Python if the shared library is missing or `MABUY_DISABLE_RUST=1` is set. For `OrderFlowImbalanceService.calculate_obi`, typical 20-level Python `list[list]` snapshots remain in pure Python (marshaling 20 rows across `ctypes` is slower than Python), while 2D `np.ndarray` inputs and high-frequency batched L2 + incremental OFI updates (`NativeMicrostructureSession.apply_l2_batch`) run in Rust.
 
-Test status (Linux, Python 3.13, 26 December 2026, on a machine with no access to Binance and no trained weights):
-- **428 passed, 25 failed** out of 453 collected tests.
+Test status (Linux, Python 3.13, 27 December 2026, on a machine with no access to Binance and no trained weights):
+- **366 passed, 16 failed** out of 382 collected tests. The tests of the risk calculator, the bot, the habits and the web page pass.
 
-With synthetic candles, synthetic GBDT weights and a compiled Rust core, 21 of those 25 pass. The other 4 need the PyTorch weights, the `edge_tts` package, news feeds, and a film catalog that is not in the repository. This shows that the code runs, not that the models are any good.
+The 16 failures need things that are not in the repository or were not on that machine: trained weights, access to Binance, a compiled Rust core, the `edge_tts` package, news feeds and the film catalogue of the lounge.
 
 Known gaps:
 - The owner/admin Telegram ID is a placeholder (`100000001`) throughout the code. Set your own.
-- **Trained weights are not in the repository.** Without `models/gbdt_model.pkl` and `models/feature_names.pkl` the bot, the API and the daemon report that weights are missing and give no forecast.
-- `execution_shortfall_benchmarker`, `microstructure_ensemble` and `research_exploration_sleeve` were never committed. The versions here were rewritten from the way the daemon calls them, and their thresholds are engineering defaults that were not calibrated on data.
-- The real-order path has been tested only against a mocked exchange.
-- The portfolio optimizer and the DCA simulator use built-in return assumptions, not forecasts.
-- Several components call external services (Binance, Telegram, LLM APIs) and need your own credentials.
+- **Trained weights are not in the repository.** Without them the offline model code reports that weights are missing. The assistant does not need them.
+- `execution_shortfall_benchmarker`, `microstructure_ensemble` and `research_exploration_sleeve` in the offline library were rewritten from the way the removed daemon called them, and their thresholds are engineering defaults that were not calibrated on data.
+- The habits and journal API trusts the `user_id` sent by the caller. Do not expose it to the internet as it is.
+- The portfolio optimizer in the offline library uses built-in return assumptions, not forecasts.
+- Several components call external services (Telegram, LLM APIs) and need your own credentials.
 
 ## How it was built
 
