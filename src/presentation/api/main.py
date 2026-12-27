@@ -461,96 +461,6 @@ def get_live_leaderboard():
 
 from fastapi.responses import FileResponse, HTMLResponse
 
-@app.get("/counter", response_class=HTMLResponse, tags=["Dashboard"])
-@app.get("/counter.html", response_class=HTMLResponse, tags=["Dashboard"])
-def get_counter_dashboard():
-    """Serves the live streamer user counter HTML dashboard."""
-    possible_paths = [
-        os.path.join(os.getcwd(), "public", "counter.html"),
-        os.path.join(os.getcwd(), "counter.html"),
-        "/app/public/counter.html"
-    ]
-    for p in possible_paths:
-        if os.path.exists(p):
-            with open(p, "r", encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
-                
-    # Bulletproof inline fallback template if file path is missing inside docker
-    return HTMLResponse(content="""<!DOCTYPE html>
-<html lang="ru">
-<head>
-    <meta charset="UTF-8">
-    <title>MaBuy AI — LIVE Odometer User Counter</title>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=JetBrains+Mono:wght@800&display=swap" rel="stylesheet">
-    <style>
-        :root { --bg-dark: #080B10; --card-bg: rgba(18, 26, 38, 0.85); --border: rgba(0, 242, 254, 0.2); --cyan: #00F2FE; --gold: #FFD700; --green: #00FF87; --pink: #FF007A; }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { background-color: var(--bg-dark); color: #FFF; font-family: 'Outfit', sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2rem; }
-        .container { max-width: 1200px; width: 100%; display: flex; flex-direction: column; gap: 2rem; }
-        .header { text-align: center; }
-        .header h1 { font-size: 3rem; font-weight: 900; background: linear-gradient(135deg, #FFF 0%, var(--cyan) 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
-        .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 28px; padding: 2.5rem; text-align: center; }
-        .odometer-wrapper { font-family: 'JetBrains Mono', monospace; font-size: 4.8rem; font-weight: 800; height: 5.5rem; overflow: hidden; display: inline-flex; }
-        .odometer-digit-container { display: inline-block; height: 5.5rem; overflow: hidden; }
-        .odometer-digit-strip { display: flex; flex-direction: column; transition: transform 0.8s cubic-bezier(0.12, 0.8, 0.32, 1); }
-        .odometer-digit-strip span { display: block; height: 5.5rem; line-height: 5.5rem; text-align: center; }
-        .card.total { color: #FFF; } .card.free { color: var(--green); } .card.pro { color: var(--gold); }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1 style="margin-bottom:10px;">MaBuy AI Live Counter</h1>
-            <p style="color:#8A99AD;">Прямой отсчет пользователей платформы</p>
-        </div>
-        <div class="stats-grid">
-            <div class="card total"><h3>ВСЕГО ПОЛЬЗОВАТЕЛЕЙ</h3><div class="odometer-wrapper" id="totalOdometer"></div></div>
-            <div class="card free"><h3>БЕСПЛАТНЫЕ (FREE)</h3><div class="odometer-wrapper" id="freeOdometer"></div></div>
-            <div class="card pro"><h3>PRO ПОДПИСЧИКИ</h3><div class="odometer-wrapper" id="proOdometer"></div></div>
-        </div>
-    </div>
-    <script>
-        function updateOdometer(elementId, val) {
-            const container = document.getElementById(elementId);
-            const numStr = val.toLocaleString('en-US');
-            if (container.querySelectorAll('.odometer-digit-container').length !== numStr.length) {
-                container.innerHTML = '';
-                for (let i = 0; i < numStr.length; i++) {
-                    if (numStr[i] === ',') {
-                        const s = document.createElement('span'); s.innerText = ','; container.appendChild(s);
-                    } else {
-                        const box = document.createElement('div'); box.className = 'odometer-digit-container';
-                        const strip = document.createElement('div'); strip.className = 'odometer-digit-strip';
-                        for (let d = 0; d <= 9; d++) { const sp = document.createElement('span'); sp.innerText = d; strip.appendChild(sp); }
-                        box.appendChild(strip); container.appendChild(box);
-                    }
-                }
-            }
-            let idx = 0; const strips = container.querySelectorAll('.odometer-digit-strip');
-            for (let i = 0; i < numStr.length; i++) {
-                if (numStr[i] !== ',') {
-                    if (strips[idx]) strips[idx].style.transform = `translateY(-${parseInt(numStr[i])*5.5}rem)`;
-                    idx++;
-                }
-            }
-        }
-        async function load() {
-            try {
-                const r = await fetch('/api/v1/stats/summary');
-                if (r.ok) {
-                    const d = await r.json();
-                    updateOdometer('totalOdometer', d.total_users || 1);
-                    updateOdometer('freeOdometer', Math.max(0, (d.total_users||1) - (d.pro_users||0)));
-                    updateOdometer('proOdometer', d.pro_users || 0);
-                }
-            } catch(e) {}
-        }
-        load(); setInterval(load, 3000);
-    </script>
-</body>
-</html>""")
-
 @app.get("/api/v1/signals/{symbol}/history", tags=["Predictions"])
 def get_signal_history(symbol: str, limit: int = 100):
     """Returns historical ML signals for chart plotting on the frontend."""
@@ -612,12 +522,16 @@ for pdir in ["public", "/root/mabuy2/public"]:
 @app.get("/", response_class=FileResponse)
 @app.get("/index.html", response_class=FileResponse)
 @app.get("/webapp", response_class=FileResponse)
-async def serve_webapp_index():
-    """Serves the primary MaBuy Ecosystem WebApp."""
-    index_path = os.path.join("public", "index.html")
-    if os.path.exists(index_path):
-        return FileResponse(index_path)
-    return HTMLResponse("<h1>MaBuy Ecosystem API Live</h1>")
+@app.get("/app", response_class=FileResponse)
+@app.get("/mainvest", response_class=FileResponse)
+async def serve_assistant_page():
+    """Serves the MaBuy assistant: risk calculator, paper account and trade journal."""
+    return FileResponse(os.path.join("public", "assistant.html"))
+
+@app.get("/assistant-core.js", response_class=FileResponse)
+async def serve_assistant_core():
+    """Serves the calculations used by the assistant page."""
+    return FileResponse(os.path.join("public", "assistant-core.js"), media_type="text/javascript")
 
 @app.get("/calculator", response_class=FileResponse)
 @app.get("/calc", response_class=FileResponse)
@@ -627,16 +541,6 @@ async def serve_calculator_page():
     if os.path.exists(calc_path):
         return FileResponse(calc_path)
     raise HTTPException(status_code=404, detail="Calculator page not found")
-
-@app.get("/scrollytelling", response_class=FileResponse)
-@app.get("/scrollytelling.html", response_class=FileResponse)
-@app.get("/story", response_class=FileResponse)
-async def serve_scrollytelling_page():
-    """Serves the 3D Scrollytelling Apple-grade interactive presentation."""
-    story_path = os.path.join("public", "scrollytelling.html")
-    if os.path.exists(story_path):
-        return FileResponse(story_path)
-    raise HTTPException(status_code=404, detail="Scrollytelling page not found")
 
 # --- HABIT TRACKER & MULTIMEDIA JOURNAL SCHEMAS ---
 
@@ -702,16 +606,7 @@ if os.path.exists(VAULT_MEDIA_DIR):
     except Exception:
         pass
 
-# --- HABIT TRACKER & MAINVEST WEBAPP API ENDPOINTS ---
-
-@app.get("/app", response_class=HTMLResponse, tags=["Telegram WebApp"])
-@app.get("/mainvest", response_class=HTMLResponse, tags=["Telegram WebApp"])
-def serve_mainvest_webapp():
-    """Serves the MaInvest AI Quant Terminal Telegram WebApp."""
-    mainvest_html_path = os.path.join("public", "mainvest.html")
-    if os.path.exists(mainvest_html_path):
-        return FileResponse(mainvest_html_path)
-    return HTMLResponse("<h1>MaInvest WebApp Loading...</h1>")
+# --- MAINVEST API ENDPOINTS ---
 
 @app.get("/api/v1/mainvest/macro/snapshot", tags=["MaInvest Investment Engine"])
 def get_mainvest_macro_snapshot_endpoint(symbol: str = Query("BTC", description="Ticker symbol e.g. BTC, ETH, SOL")):
@@ -1102,14 +997,6 @@ def _realized_drawdown_pct(balance: Optional[float], cumulative_pnl: List[float]
     peak_gain = max(0.0, max(cumulative_pnl))
     peak_balance = balance - cumulative_pnl[-1] + peak_gain
     return (peak_gain - cumulative_pnl[-1]) / peak_balance * 100.0 if peak_balance > 0 else None
-
-@app.get("/quant-dashboard", response_class=HTMLResponse, tags=["Quant Dashboard"])
-def serve_quant_dashboard():
-    """Serves the Institutional Real-Time Quant Dashboard."""
-    dashboard_path = os.path.join("public", "quant_dashboard.html")
-    if os.path.exists(dashboard_path):
-        return FileResponse(dashboard_path)
-    return HTMLResponse("<h1>Quant Dashboard Loading...</h1>")
 
 @app.get("/mobile", response_class=HTMLResponse, tags=["Mobile Client"])
 @app.head("/mobile", response_class=HTMLResponse, tags=["Mobile Client"])

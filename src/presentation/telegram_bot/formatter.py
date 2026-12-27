@@ -517,7 +517,7 @@ class TelegramMessageFormatter:
             return {
                 "inline_keyboard": [
                     [
-                        {"text": f"📊 График & Анализ #{sym} в WebApp", "web_app": {"url": webapp_url}}
+                        {"text": f"📊 Риск-калькулятор #{sym}", "web_app": {"url": webapp_url}}
                     ],
                     [
                         {"text": "💬 Спросить MaIA", "callback_data": f"/ask Что думаешь по {sym}?"},
@@ -529,7 +529,7 @@ class TelegramMessageFormatter:
             return {
                 "inline_keyboard": [
                     [
-                        {"text": f"📊 Chart & Sizing #{sym} in WebApp", "web_app": {"url": webapp_url}}
+                        {"text": f"📊 Risk calculator #{sym}", "web_app": {"url": webapp_url}}
                     ],
                     [
                         {"text": "💬 Ask MaIA", "callback_data": f"/ask What do you think about {sym}?"},
