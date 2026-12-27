@@ -3,19 +3,9 @@
   "cleanUrls": true,
   "redirects": [
     {
-      "source": "/(index|mainvest|quant_dashboard|counter|scrollytelling)",
+      "source": "/(assistant|mainvest|quant_dashboard|counter|scrollytelling)",
       "destination": "/",
       "permanent": false
-    }
-  ],
-  "rewrites": [
-    {
-      "source": "/",
-      "destination": "/public/assistant.html"
-    },
-    {
-      "source": "/((?!api/).*)",
-      "destination": "/public/$1"
     }
   ]
 }

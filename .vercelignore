@@ -18,3 +18,10 @@ scripts/
 *.zip
 *.txt
 *.tar.gz
+
+# Only the assistant (public/index.html and public/assistant-core.js) is published.
+# The other pages need the Python API, and the functions in api/ served the old site.
+api/
+public/*
+!public/index.html
+!public/assistant-core.js

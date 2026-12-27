@@ -37,7 +37,7 @@ flowchart LR
     API --> DB[("SQLite<br/>src/infrastructure/persistence")]
     BOT --> DB
     API --> MOB["Expo mobile client<br/>mobile/"]
-    WEB["Web assistant<br/>public/assistant.html"] --> BIN
+    WEB["Web assistant<br/>public/index.html"] --> BIN
     RUST["Rust core src/native/engine_core.rs<br/>(cdylib + ctypes bridge; Hurst & L2/OFI accelerated with Python fallback)"]
     RUST --> RISK
 ```
@@ -70,7 +70,7 @@ Never commit real keys. All credentials are read from environment variables; see
 
 ## Web assistant
 
-`public/assistant.html` is the home page of the site (https://mabuy.vercel.app). It makes no forecasts, asks for no keys and cannot place orders. The interface is in Russian. It has three parts:
+`public/index.html` is the home page of the site (https://mabuy.vercel.app). It makes no forecasts, asks for no keys and cannot place orders. The interface is in Russian. It has three parts:
 - **Risk calculator.** You enter a stop price. It returns the position size at which hitting the stop costs no more than the chosen risk, with fees and slippage included. It refuses plans where liquidation comes before the stop.
 - **Paper account.** Virtual money, live Binance USD-M prices. Entries and exits use the current bid and ask, plus fees, slippage and funding. When the page is opened again, stops and targets are checked against the candles for the time it was closed. If one candle touched both the stop and the target, the stop is counted.
 - **Trade journal.** Closed paper trades and trades added by hand, with notes, statistics, a JSON backup and a CSV export.
