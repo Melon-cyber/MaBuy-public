@@ -87,6 +87,8 @@ async def serve_assistant_core():
     """Serves the calculations used by the assistant page."""
     return FileResponse(os.path.join("public", "assistant-core.js"), media_type="text/javascript")
 
+app.mount("/fonts", StaticFiles(directory=os.path.join("public", "fonts")), name="fonts")
+
 # --- HABIT TRACKER & MULTIMEDIA JOURNAL SCHEMAS ---
 
 class HabitCreateRequest(BaseModel):

@@ -61,7 +61,7 @@ Never commit real keys. All credentials are read from environment variables; see
 ## Web assistant
 
 `public/index.html` is the home page of the site (https://mabuy.vercel.app). It makes no forecasts, asks for no keys and cannot place orders. The interface is in Russian. It has three parts:
-- **Risk calculator.** You enter a stop price. It returns the position size at which hitting the stop costs no more than the chosen risk, with fees and slippage included. It refuses plans where liquidation comes before the stop.
+- **Risk calculator.** You enter a stop price or tap it on the price chart. It returns the position size at which hitting the stop costs no more than the chosen risk, with fees and slippage included. It refuses plans where liquidation comes before the stop.
 - **Paper account.** Virtual money, live Binance USD-M prices. Entries and exits use the current bid and ask, plus fees, slippage and funding. When the page is opened again, stops and targets are checked against the candles for the time it was closed. If one candle touched both the stop and the target, the stop is counted.
 - **Trade journal.** Closed paper trades and trades added by hand, with notes, statistics, a JSON backup and a CSV export.
 
@@ -72,7 +72,7 @@ Good to know:
 - After a break longer than three days, hourly candles are used for the middle of the gap.
 - The minute in which a position was opened is checked only while the page is open.
 
-The calculations are in `public/assistant-core.js`. Run their tests with `node --test tests/web/*.mjs`.
+The font is Onest (SIL Open Font License, `public/fonts/OFL.txt`), served from the site itself. The calculations are in `public/assistant-core.js`. Run their tests with `node --test tests/web/*.mjs`.
 
 Earlier dashboard pages with signals and win rates were removed. The "signal" there was a plain indicator rule, and some pages showed hard-coded statistics when the server did not answer.
 

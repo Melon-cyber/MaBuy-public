@@ -19,9 +19,11 @@ scripts/
 *.txt
 *.tar.gz
 
-# Only the assistant (public/index.html and public/assistant-core.js) is published.
+# Only the assistant (public/index.html, public/assistant-core.js and its font) is published.
 # The other pages need the Python API, and the functions in api/ served the old site.
 api/
 public/*
 !public/index.html
 !public/assistant-core.js
+!public/fonts/
+!public/fonts/*

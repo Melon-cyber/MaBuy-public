@@ -4,146 +4,203 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Риск-калькулятор, учебный счёт и журнал сделок. Без прогнозов и без доступа к бирже.">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='12 16 76 76'%3E%3Cpath fill='%23df3039' d='M14 28 31 40 50 56 69 40 86 28V70L69 82V59L50 75 31 59V82L14 70Z'/%3E%3C/svg%3E">
 <title>MaBuy: риск, учебный счёт, журнал</title>
 <style>
+@font-face { font-family: Onest; src: url(fonts/onest-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Onest; src: url(fonts/onest-cyrillic.woff2) format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 :root {
-  color-scheme: light dark;
-  --page: #eef1f4; --panel: #ffffff; --ink: #16202b; --soft: #586675; --line: #d3dae1;
-  --accent: #1f4fbf; --on-accent: #ffffff; --loss: #b3261e; --gain: #11704a; --note: #fff3d6; --note-ink: #5c4300;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+  /* Красный только у знака, кнопок и выбранного. Убыток и стоп жёлтые, чтобы их не путать с кнопками. */
+  --red: #df3039; --red-hover: #c8232c; --loss: #ffb938;
+  --black: #0a0a0b; --page: #151517; --field: #232327; --line: #36363c; --ink: #f4f4f6; --soft: #a9a9b2; --dim: #6d6d76;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #10161d; --panel: #18212b; --ink: #e6ecf2; --soft: #9aa8b6; --line: #2d3945;
-    --accent: #8db0ff; --on-accent: #0d1a36; --loss: #ff9a90; --gain: #6fd3a6; --note: #3a2f12; --note-ink: #f3dca2;
-  }
-}
-* { box-sizing: border-box; }
+* { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 20px 0 12px; }
-h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
-h2 { font-size: 18px; margin: 0 0 12px; }
-h3 { font-size: 15px; margin: 0; }
-p { margin: 0; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 Onest, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h2 { font-size: 22px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
+h3 { font-size: 16px; font-weight: 600; }
 .soft { color: var(--soft); font-size: 14px; }
-.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.gain { color: var(--gain); } .loss { color: var(--loss); }
-button, input, select, textarea { font: inherit; color: inherit; }
-button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .5; cursor: not-allowed; }
-button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.loss { color: var(--loss); }
+button, input, select, textarea { font: inherit; color: inherit; font-variant-numeric: inherit; }
+button { min-height: 44px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 22px; background: none; cursor: pointer; }
+button:hover:not(:disabled) { border-color: currentColor; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button.main { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+button.main:hover:not(:disabled) { background: var(--red-hover); border-color: var(--red-hover); }
 button.danger { color: var(--loss); }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.coins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.coin { text-align: left; padding: 10px 12px; min-width: 0; }
-.coin[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.coin b { display: block; font-size: 14px; }
-.coin .num { display: block; font-size: clamp(14px, 4.2vw, 17px); white-space: nowrap; }
-.coin .soft { display: block; font-size: 13px; line-height: 1.35; }
-nav { display: flex; gap: 4px; margin: 20px 0 16px; border-bottom: 1px solid var(--line); }
-nav button { border: 0; border-radius: 0; background: none; padding: 8px 12px; border-bottom: 3px solid transparent; }
-nav button[aria-selected="true"] { border-color: var(--accent); font-weight: 600; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; }
-.split { display: grid; gap: 16px; align-items: start; }
-@media (min-width: 800px) { .split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
-.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+/* Верхняя чёрная часть: монеты, разделы, главный ответ и график */
+.deep { background: var(--black); }
+.top { display: grid; grid-template: "name feed" auto "coins coins" auto "tabs tabs" auto / auto 1fr; align-items: center; gap: 12px 16px; padding-block: 16px 0; }
+h1 { grid-area: name; display: flex; align-items: center; gap: 10px; font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; }
+h1 svg { width: 38px; height: 29px; fill: var(--red); }
+#feed { grid-area: feed; justify-self: end; text-align: right; line-height: 1.3; }
+#feed::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--loss); }
+#feed.live::before { background: var(--ink); }
+.coins { grid-area: coins; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 16px; background: var(--page); }
+.coin { display: grid; padding: 8px 12px; border: 0; border-radius: 12px; text-align: left; line-height: 1.3; }
+.coin b { font-weight: 600; font-size: 14px; }
+.coin .price { font-weight: 600; white-space: nowrap; }
+.coin .soft { display: none; font-size: 13px; }
+.coin:hover { background: var(--field); }
+.coin[aria-pressed="true"] { background: var(--red); color: #fff; }
+.coin[aria-pressed="true"] .soft { color: #fff; }
+nav { grid-area: tabs; display: flex; gap: 24px; border-bottom: 1px solid var(--line); }
+nav button { border: 0; border-radius: 0; padding: 8px 0; color: var(--soft); border-bottom: 3px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+nav button:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
+nav button[aria-selected="true"], nav button[aria-selected="true"]:hover { color: var(--ink); font-weight: 600; border-color: var(--red); }
+.hero { display: grid; gap: 24px; padding-block: 24px 28px; }
+.lead { font-size: clamp(38px, 11vw, 54px); line-height: 1.02; font-weight: 700; letter-spacing: -.035em; margin-block: 4px 10px; overflow-wrap: anywhere; }
+.lead .unit { font-size: .5em; letter-spacing: 0; white-space: nowrap; }
+.lead.words { font-size: clamp(30px, 8vw, 42px); letter-spacing: -.025em; line-height: 1.08; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin-top: 20px; }
+.facts span { display: block; }
+.facts .value { font-size: 20px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.deep button.main { margin-top: 22px; }
+.deep button.main + .soft { margin-top: 8px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 280px; overflow: visible; }
+.chart text { font-size: 13px; fill: var(--soft); }
+.chart .axis { stroke: var(--line); }
+#price-chart { cursor: crosshair; }
+#price-chart .grip, #price-chart .grip * { cursor: ns-resize; touch-action: none; }
+.chart .tag { font-weight: 600; fill: var(--black); }
+.hint { margin-top: 8px; }
+
+/* Нижняя часть: поля и подробности */
+.body { display: grid; gap: 36px; padding-block: 32px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; align-items: end; }
 .wide { grid-column: 1 / -1; }
-label, .label { display: block; font-size: 14px; color: var(--soft); margin-bottom: 4px; }
-input:not([type=radio]):not([type=checkbox]):not([type=file]), select, textarea {
-  width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page);
-}
-textarea { min-height: 72px; resize: vertical; }
-.choice { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; padding: 0; margin: 0; }
-.choice label { margin: 0; text-align: center; padding: 10px; color: var(--ink); font-size: 16px; cursor: pointer; }
+label { display: block; font-size: 14px; color: var(--soft); margin-bottom: 4px; }
+input:not([type=radio]):not([type=checkbox]):not([type=file]), select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid transparent; border-radius: 12px; background: var(--field); }
+input:hover, select:hover, textarea:hover { border-color: var(--line); }
+input:disabled { opacity: .75; }
+textarea { display: block; resize: vertical; }
+::placeholder { color: var(--soft); opacity: 1; }
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border: 0; border-radius: 14px; background: var(--field); padding: 4px; margin: 0; }
+.choice label { margin: 0; text-align: center; padding: 9px; border-radius: 10px; color: var(--ink); font-size: 16px; cursor: pointer; }
 .choice input { position: absolute; opacity: 0; }
-.choice label:has(:checked) { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.choice label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: -5px; }
-.check { display: flex; gap: 8px; align-items: center; min-height: 32px; margin: 4px 0 0; }
-.check input { width: 18px; height: 18px; }
-.lead { font-size: 30px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
-dl { margin: 16px 0 0; } dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line); }
-dt { color: var(--soft); } dd { margin: 0; text-align: right; white-space: nowrap; }
-.message { padding: 10px 12px; border-radius: 8px; background: var(--note); color: var(--note-ink); margin-top: 12px; }
-.ladder { position: relative; height: 210px; margin: 20px 0 4px; }
-.ladder .rail { position: absolute; left: 6px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--line); }
-.ladder .zone { position: absolute; left: 6px; width: 6px; }
-.ladder .mark { position: absolute; left: 0; right: 0; height: 24px; margin-top: -12px; display: flex; justify-content: space-between; align-items: center; padding-left: 28px; font-size: 14px; }
-.ladder .tick { position: absolute; left: 0; width: 18px; height: 2px; margin-top: -1px; background: var(--ink); }
+.choice label:has(:checked) { background: var(--red); color: #fff; font-weight: 600; }
+.choice label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 1px; }
+.check { display: flex; gap: 8px; align-items: center; min-height: 32px; margin: 4px 0 -8px; }
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--red); }
+dl { margin-top: 12px; } dl div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+dt { color: var(--soft); } dd { flex: none; text-align: right; white-space: nowrap; font-weight: 600; }
+.message { padding: 12px 14px; border-radius: 12px; background: #33270f; color: #ffdf9f; margin-top: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 16px; }
-.totals .num { font-size: 20px; display: block; overflow-wrap: anywhere; }
-.list { display: grid; gap: 12px; margin-top: 16px; }
-.trade { border-top: 1px solid var(--line); padding-top: 12px; }
-.row + .totals { margin-top: 12px; }
-.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: baseline; }
-.trade textarea { margin-top: 8px; min-height: 48px; }
-section + section, .panel + .panel { margin-top: 16px; }
-.split > .panel { margin-top: 0; }
-summary { cursor: pointer; min-height: 32px; font-weight: 600; }
-footer { margin-top: 24px; }
-#toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); margin: auto; max-width: 480px; background: var(--ink); color: var(--page); padding: 12px 16px; border-radius: 8px; }
+.list { margin-top: 8px; }
+.trade { display: grid; gap: 10px 24px; padding-block: 18px; border-bottom: 1px solid var(--line); }
+.trade .result { font-size: 19px; font-weight: 650; white-space: nowrap; }
+.trade .actions { margin: 0; }
+.trade .actions button { min-height: 44px; padding-inline: 14px; font-size: 14px; }
+.trade .actions button[aria-pressed="true"] { background: var(--field); border-color: currentColor; font-weight: 600; }
+.trade textarea { min-height: 48px; height: 48px; field-sizing: content; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: center; }
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-size: 18px; font-weight: 600; list-style: none; border-bottom: 1px solid var(--line); }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; font-size: 24px; font-weight: 400; color: var(--soft); } details[open] summary::after { content: "−"; }
+footer { padding-block: 4px calc(28px + env(safe-area-inset-bottom)); }
+footer::before { content: ""; display: block; border-top: 1px solid var(--line); margin-bottom: 20px; }
+#toast { position: fixed; z-index: 2; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); margin: auto; max-width: 480px; background: var(--ink); color: var(--page); padding: 14px 18px; border-radius: 14px; }
+@media (max-width: 389px) { .choice label { font-size: 14px; padding-inline: 2px; } }
+@media (min-width: 700px) {
+  .coin { grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; }
+  .coin .soft { display: block; grid-column: 1 / -1; }
+  .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .trade { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) auto; align-items: center; }
+  .chart svg { height: 340px; }
+}
+@media (min-width: 960px) {
+  .top { grid-template: "name coins feed" auto "tabs tabs tabs" auto / auto minmax(0, 620px) 1fr; column-gap: 32px; }
+  .hero { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px; align-items: center; padding-block: 32px 40px; }
+  .chart svg { height: 372px; }
+  .body.split { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 64px; }
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header><h1>MaBuy</h1><p class="soft" id="feed" role="status">Подключаюсь к Binance…</p></header>
-  <div class="coins" id="coins" role="group" aria-label="Монета"></div>
+<div class="deep">
+  <header class="wrap top">
+    <h1><svg viewBox="14 28 72 54" aria-hidden="true"><path d="M14 28 31 40 50 56 69 40 86 28V70L69 82V59L50 75 31 59V82L14 70Z"/></svg>MaBuy</h1>
+    <p class="soft" id="feed" role="status">Подключаюсь к Binance</p>
+    <div class="coins" id="coins" role="group" aria-label="Монета"></div>
+    <nav role="tablist" aria-label="Разделы">
+      <button role="tab" id="tab-plan" aria-controls="view-plan" aria-selected="true">Расчёт</button>
+      <button role="tab" id="tab-paper" aria-controls="view-paper" aria-selected="false" tabindex="-1">Учебный счёт</button>
+      <button role="tab" id="tab-journal" aria-controls="view-journal" aria-selected="false" tabindex="-1">Журнал</button>
+    </nav>
+  </header>
+</div>
 
-  <nav role="tablist" aria-label="Разделы">
-    <button role="tab" id="tab-plan" aria-controls="view-plan" aria-selected="true">Расчёт</button>
-    <button role="tab" id="tab-paper" aria-controls="view-paper" aria-selected="false" tabindex="-1">Учебный счёт</button>
-    <button role="tab" id="tab-journal" aria-controls="view-journal" aria-selected="false" tabindex="-1">Журнал</button>
-  </nav>
-
-  <main>
-    <section id="view-plan" role="tabpanel" aria-labelledby="tab-plan">
-      <div class="split">
-        <form class="panel" id="plan-form" novalidate>
-          <h2 id="plan-title">Сколько можно купить</h2>
-          <div class="fields">
-            <fieldset class="choice wide" aria-label="Направление">
-              <label><input type="radio" name="side" value="long" checked>Лонг</label>
-              <label><input type="radio" name="side" value="short">Шорт</label>
-            </fieldset>
-            <div><label for="deposit">Депозит, USDT</label><input id="deposit" inputmode="decimal" autocomplete="off" value="1000"></div>
-            <div><label for="risk">Риск на сделку, %</label><input id="risk" inputmode="decimal" autocomplete="off" value="1"></div>
-            <div class="wide"><label for="entry">Цена входа</label><input id="entry" inputmode="decimal" autocomplete="off" disabled>
-              <label class="check"><input type="checkbox" id="live" checked>Брать текущую цену</label></div>
-            <div><label for="stop">Стоп, цена</label><input id="stop" inputmode="decimal" autocomplete="off"></div>
-            <div><label for="target">Цель, цена (можно пусто)</label><input id="target" inputmode="decimal" autocomplete="off"></div>
-            <div class="wide"><label for="leverage">Плечо, x</label><input id="leverage" inputmode="decimal" autocomplete="off" value="3"></div>
-          </div>
-        </form>
-        <div class="panel" id="plan-result" aria-live="off"></div>
+<main>
+  <section id="view-plan" role="tabpanel" aria-labelledby="tab-plan">
+    <div class="deep"><div class="wrap hero">
+      <div>
+        <div id="plan-answer"></div>
+        <button id="open" class="main" type="button" disabled>Открыть на учебном счёте</button>
+        <p class="soft" id="open-note"></p>
       </div>
-    </section>
+      <div class="chart"><svg id="price-chart" role="img"></svg><p class="soft hint" id="chart-hint"></p></div>
+    </div></div>
+    <div class="wrap body split">
+      <form id="plan-form" novalidate>
+        <h2>Твоя сделка</h2>
+        <div class="fields">
+          <fieldset class="choice wide" aria-label="Направление">
+            <label><input type="radio" name="side" value="long" checked>Лонг, жду роста</label>
+            <label><input type="radio" name="side" value="short">Шорт, жду падения</label>
+          </fieldset>
+          <div><label for="stop">Стоп, цена</label><input id="stop" inputmode="decimal" autocomplete="off"></div>
+          <div><label for="target">Цель, если есть</label><input id="target" inputmode="decimal" autocomplete="off"></div>
+          <div><label for="entry">Цена входа</label><input id="entry" inputmode="decimal" autocomplete="off" disabled></div>
+          <div><label for="deposit">Депозит, USDT</label><input id="deposit" inputmode="decimal" autocomplete="off" value="1000"></div>
+          <div><label for="risk">Риск на сделку, %</label><input id="risk" inputmode="decimal" autocomplete="off" value="1"></div>
+          <div><label for="leverage">Плечо, x</label><input id="leverage" inputmode="decimal" autocomplete="off" value="3"></div>
+          <label class="check wide"><input type="checkbox" id="live" checked>Входить по текущей цене Binance</label>
+        </div>
+      </form>
+      <div><h2>Подробности</h2><div id="plan-result"></div></div>
+    </div>
+  </section>
 
-    <section id="view-paper" role="tabpanel" aria-labelledby="tab-paper" hidden>
-      <div class="panel"><h2>Учебный счёт</h2><div class="totals" id="paper-totals"></div>
-        <p class="soft" style="margin-top:12px">Деньги виртуальные, цены настоящие. Вход и выход считаются по текущим ценам покупки и продажи, с комиссией, проскальзыванием и funding.</p></div>
-      <div class="panel"><h2>Открытые позиции</h2><div class="list" id="positions"></div></div>
-      <details class="panel"><summary>Настройки счёта</summary>
-        <form id="settings" class="fields" style="margin-top:12px" novalidate>
+  <section id="view-paper" role="tabpanel" aria-labelledby="tab-paper" hidden>
+    <div class="deep"><div class="wrap hero">
+      <div id="paper-totals"></div>
+      <div class="chart"><svg id="balance-chart" role="img"></svg></div>
+    </div></div>
+    <div class="wrap body">
+      <div><h2>Открытые позиции</h2><div class="list" id="positions"></div></div>
+      <details><summary>Настройки счёта</summary>
+        <form id="settings" class="fields" novalidate>
           <div><label for="fee">Комиссия за одну сторону, %</label><input id="fee" inputmode="decimal"></div>
           <div><label for="slippage">Проскальзывание, %</label><input id="slippage" inputmode="decimal"></div>
-          <div class="wide"><label for="start">Начальный баланс, USDT</label><input id="start" inputmode="decimal"></div>
-          <button class="wide">Сохранить настройки</button>
+          <div><label for="start">Начальный баланс, USDT</label><input id="start" inputmode="decimal"></div>
+          <button class="wide main">Сохранить настройки</button>
         </form>
       </details>
-    </section>
+      <p class="soft">Деньги виртуальные, цены настоящие. Вход и выход считаются по текущим ценам покупки и продажи, с комиссией, проскальзыванием и funding.</p>
+    </div>
+  </section>
 
-    <section id="view-journal" role="tabpanel" aria-labelledby="tab-journal" hidden>
-      <div class="panel">
-        <div class="row"><h2>Итоги</h2><select id="source" aria-label="Какие сделки показать" style="width:auto">
+  <section id="view-journal" role="tabpanel" aria-labelledby="tab-journal" hidden>
+    <div class="deep"><div class="wrap hero">
+      <div id="journal-totals"></div>
+      <div class="chart"><svg id="results-chart" role="img"></svg></div>
+    </div></div>
+    <div class="wrap body">
+      <div>
+        <div class="row"><h2>Сделки</h2><select id="source" aria-label="Какие сделки показать" style="width:auto">
           <option value="paper">Учебный счёт</option><option value="manual">Добавленные вручную</option></select></div>
-        <div class="totals" id="journal-totals"></div><p class="message" id="sample-note" hidden></p>
+        <p class="message" id="sample-note" hidden></p>
+        <div class="list" id="trades"></div>
       </div>
-      <div class="panel"><h2>Сделки</h2><div class="list" id="trades"></div></div>
-      <details class="panel"><summary>Добавить свою сделку</summary>
-        <form id="manual" class="fields" style="margin-top:12px" novalidate>
+      <details><summary>Добавить свою сделку</summary>
+        <form id="manual" class="fields" novalidate>
           <fieldset class="choice wide" aria-label="Направление сделки">
             <label><input type="radio" name="mside" value="long" checked>Лонг</label>
             <label><input type="radio" name="mside" value="short">Шорт</label></fieldset>
@@ -152,20 +209,20 @@ footer { margin-top: 24px; }
           <div><label for="m-entry">Цена входа</label><input id="m-entry" inputmode="decimal"></div>
           <div><label for="m-exit">Цена выхода</label><input id="m-exit" inputmode="decimal"></div>
           <div><label for="m-fees">Комиссии и funding, USDT</label><input id="m-fees" inputmode="decimal" value="0"></div>
-          <div><label for="m-risk">Сколько рисковал, USDT (можно пусто)</label><input id="m-risk" inputmode="decimal"></div>
+          <div><label for="m-risk">Риск, USDT, если был</label><input id="m-risk" inputmode="decimal"></div>
           <div class="wide"><label for="m-closed">Когда закрыта</label><input id="m-closed" type="datetime-local"></div>
           <button class="wide main">Добавить сделку</button>
         </form>
       </details>
-      <div class="panel"><h2>Копия журнала</h2>
-        <p class="soft">Журнал хранится только в этом браузере. Если очистить его данные, журнал пропадёт, поэтому иногда сохраняй копию.</p>
+      <div><h2>Копия журнала</h2>
+        <p class="soft" style="margin-top:8px">Журнал хранится только в этом браузере. Если очистить его данные, журнал пропадёт, поэтому иногда сохраняй копию.</p>
         <div class="actions"><button id="save-copy">Сохранить копию</button><button id="save-csv">Скачать таблицу CSV</button>
           <button id="load-copy">Загрузить копию</button><input type="file" id="file" accept="application/json,.json" hidden></div>
         <div id="import-confirm"></div></div>
-    </section>
-  </main>
-  <footer class="soft">Помощник не предсказывает цену, не подключается к твоему счёту и не отправляет ордера. Расчёт ликвидации приблизительный, точную цену показывает биржа.</footer>
-</div>
+    </div>
+  </section>
+</main>
+<footer class="wrap soft">Помощник не предсказывает цену, не подключается к твоему счёту и не отправляет ордера. Расчёт ликвидации приблизительный, точную цену показывает биржа.</footer>
 <div id="toast" role="status" hidden></div>
 
 <script src="assistant-core.js"></script>
@@ -179,6 +236,7 @@ const STALE_AFTER = 15000;
 const $ = (id) => document.getElementById(id);
 const quotes = {};
 const funding = {};
+const candles = {};
 let rules = {};
 // Бот открывает страницу с монетой в адресе, например /?symbol=SOL.
 const asked = `${(new URLSearchParams(location.search).get("symbol") || "").toUpperCase().replace(/USDT$/, "")}USDT`;
@@ -198,6 +256,13 @@ function h(tag, props = {}, ...children) {
   put(node, ...children);
   return node;
 }
+/** Элемент графика SVG. */
+function shape(tag, props, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(props)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 /** Заменяет содержимое; пропущенные части (null, false) не попадают на страницу текстом. */
 function put(node, ...children) {
   node.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
@@ -207,15 +272,22 @@ const number = (text) => {
   return clean === "" ? NaN : Number(clean);
 };
 const digitsFor = (price) => (price >= 10000 ? 1 : price >= 10 ? 2 : 4);
-const price = (value) => value.toLocaleString("ru-RU", { minimumFractionDigits: digitsFor(value), maximumFractionDigits: digitsFor(value) });
-const money = (value, signed = false) => `${signed && value > 0 ? "+" : ""}${(Math.abs(value) < 0.005 ? 0 : value).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\u00a0USDT`;
-const percent = (value, digits = 1) => `${(value * 100).toLocaleString("ru-RU", { maximumFractionDigits: digits })}\u00a0%`;
-const amount = (value) => value.toLocaleString("ru-RU", { maximumFractionDigits: 6 });
+/** Число по-русски, с настоящим минусом: он заметнее дефиса. */
+const ru = (value, options) => value.toLocaleString("ru-RU", options).replace("-", "−");
+const price = (value) => ru(value, { minimumFractionDigits: digitsFor(value), maximumFractionDigits: digitsFor(value) });
+const money = (value, signed = false) => `${signed && value > 0 ? "+" : ""}${ru(Math.abs(value) < 0.005 ? 0 : value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\u00a0USDT`;
+const percent = (value, digits = 1) => `${ru(value * 100, { maximumFractionDigits: digits })}\u00a0%`;
+const amount = (value) => ru(value, { maximumFractionDigits: 6 });
 const when = (time) => new Date(time).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const coinName = (name) => name.replace(/USDT$/, "");
-const tone = (value) => (value > 0.005 ? "num gain" : value < -0.005 ? "num loss" : "num");
-const total = (label, value, className = "num") => h("div", {}, h("span", { className: "soft" }, label), h("span", { className }, value));
-const line = (label, value, className = "num") => h("div", {}, h("dt", {}, label), h("dd", { className }, value));
+const tone = (value) => (value < -0.005 ? "loss" : "");
+/** Крупное число, валюта рядом мельче. */
+const lead = (text, className = "") => {
+  const [, value, unit] = text.match(/^(.*)\u00a0(\S+)$/);
+  return h("p", { className: `lead ${className}` }, value, h("span", { className: "unit" }, `\u00a0${unit}`));
+};
+const fact = (label, value, className = "") => h("div", {}, h("span", { className: "soft" }, label), h("span", { className: `value ${className}` }, value));
+const line = (label, value, className = "") => h("div", {}, h("dt", {}, label), h("dd", { className }, value));
 const isLive = (name) => quotes[name] && Date.now() - quotes[name].at < STALE_AFTER;
 function toast(text) {
   $("toast").textContent = text;
@@ -294,6 +366,13 @@ async function loadCandles(name, segment) {
   }
   return candles;
 }
+/** Часовые свечи за трое суток для графика на первой вкладке. */
+async function loadChart() {
+  const name = symbol;
+  const page = await get("klines", { symbol: name, interval: "1h", limit: 72 });
+  candles[name] = page.map((row) => ({ time: row[0], open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]) }));
+  if (name === symbol) renderChart();
+}
 async function loadFundingRates(position, until) {
   const rates = [];
   let from = position.openedAt + 1;
@@ -364,8 +443,8 @@ function openResult(position) {
   const exitFill = core.fill(sign > 0 ? quote.bid : quote.ask, sign, "close", costs().slippage);
   return core.tradeResult({ side: position.side, quantity: position.quantity, entryFill: position.entryFill, exitFill, fee: costs().fee }).net;
 }
-async function openPosition(button) {
-  button.disabled = true;
+async function openPosition() {
+  $("open").disabled = true;
   try {
     await loadQuote(symbol);
     const plan = core.plan(planInput());
@@ -397,60 +476,205 @@ function planInput() {
     rules: rules[symbol] || null, ...costs(),
   };
 }
-function ladder(input, plan) {
-  const marks = [["Стоп", input.stop], ["Вход", input.entry], ["Безубыток", plan.breakEven]];
-  if (input.target !== null) marks.push(["Цель", input.target]);
-  const reach = Math.abs(input.entry - input.stop) * 2.5;
-  // Далёкая ликвидация сжала бы шкалу, тогда она остаётся только в таблице.
-  if (plan.liquidation !== null && Math.abs(plan.liquidation - input.entry) <= Math.max(reach, Math.abs((input.target ?? input.entry) - input.entry))) marks.push(["Ликвидация", plan.liquidation]);
-  marks.sort((a, b) => b[1] - a[1]);
-  const top = marks[0][1];
-  const bottom = marks[marks.length - 1][1];
-  const y = (value) => 14 + (top - value) / (top - bottom) * 182;
-  const labels = marks.map(([, value]) => y(value));
-  for (let i = 1; i < labels.length; i += 1) labels[i] = Math.max(labels[i], labels[i - 1] + 24);
-  for (let i = labels.length - 1, limit = 198; i >= 0; i -= 1, limit -= 24) labels[i] = Math.min(labels[i], limit);
-  const zone = (from, to, color) => h("div", { className: "zone", style: `top:${Math.min(y(from), y(to))}px;height:${Math.abs(y(from) - y(to))}px;background:${color}` });
-  return h("div", { className: "ladder", role: "img", ariaLabel: marks.map(([name, value]) => `${name} ${price(value)}`).join(", ") },
-    h("div", { className: "rail" }), zone(input.entry, input.stop, "var(--loss)"),
-    input.target !== null && plan.profit > 0 && zone(plan.breakEven, input.target, "var(--gain)"),
-    marks.map(([, value]) => h("div", { className: "tick", style: `top:${y(value)}px` })),
-    marks.map(([name, value], i) => h("div", { className: "mark", style: `top:${labels[i]}px` }, h("span", {}, name), h("span", { className: "num" }, price(value)))));
-}
 function renderPlan() {
   const input = planInput();
   if ($("live").checked) $("entry").value = Number.isFinite(input.entry) ? price(input.entry) : "";
-  $("plan-title").textContent = input.side === "long" ? "Сколько можно купить" : "Сколько можно продать";
-  const box = $("plan-result");
-  if ($("stop").value.trim() === "") {
-    box.replaceChildren(h("h2", {}, "Поставь стоп"), h("p", { className: "soft" }, "Напиши цену, на которой ты признаешь, что ошибся. Размер позиции подберётся так, чтобы этот стоп вместе с комиссиями стоил не больше выбранного риска."));
-    return;
-  }
-  const plan = core.plan(input);
-  if (!plan.ok) {
-    box.replaceChildren(h("h2", {}, "Так открывать нельзя"), ...plan.errors.map((text) => h("p", { className: "message" }, text)));
-    return;
-  }
+  const answer = $("plan-answer");
+  const empty = $("stop").value.trim() === "";
+  const plan = empty ? null : core.plan(input);
   const live = $("live").checked;
   const ready = live && isLive(symbol) && !storageProblem;
-  const focused = document.activeElement?.id === "open";
-  put(box,
-    h("p", { className: "soft" }, "Размер позиции"),
-    h("p", { className: "lead num" }, `${amount(plan.quantity)} ${coinName(symbol)}`),
-    h("p", { className: "soft" }, `это ${money(plan.notional)}, залог ${money(plan.margin)}`),
-    ladder(input, plan),
-    h("dl", {},
-      line("Потеря, если сработает стоп", money(-plan.loss), "num loss"),
-      line("из них комиссии и проскальзывание", money(plan.costs)),
-      plan.profit !== null && line("Результат на цели", money(plan.profit, true), tone(plan.profit)),
-      plan.ratio > 0 && line("Прибыль к риску", `${plan.ratio.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} к 1`),
-      plan.requiredWinRate !== null && line("Для выхода в ноль нужно удачных сделок", `от ${percent(plan.requiredWinRate, 0)}`),
+  $("open").hidden = !plan?.ok;
+  $("open").disabled = !ready;
+  $("open-note").hidden = !plan?.ok || ready;
+  $("open-note").textContent = live ? "Жду свежую цену Binance." : "Учебный счёт открывает сделки только по текущей цене.";
+  if (empty) {
+    put(answer, h("h2", { className: "lead words" }, "Где ты признаешь, что ошибся?"),
+      h("p", {}, "Поставь стоп. Размер позиции подберётся так, чтобы этот стоп вместе с комиссиями стоил не больше выбранного риска."));
+    put($("plan-result"), h("p", { className: "soft", style: "margin-top:12px" }, "Появятся, когда будет стоп: убыток, комиссии, безубыток и примерная цена ликвидации."));
+  } else if (!plan.ok) {
+    put(answer, h("h2", { className: "lead words" }, "Так открывать нельзя"), plan.errors.map((text) => h("p", { className: "message" }, text)));
+    put($("plan-result"), h("p", { className: "soft", style: "margin-top:12px" }, "Появятся, когда сделку можно будет открыть."));
+  } else {
+    put(answer,
+      h("p", { className: "soft" }, input.side === "long" ? "Можно купить" : "Можно продать"),
+      lead(`${amount(plan.quantity)}\u00a0${coinName(symbol)}`),
+      h("p", {}, `на ${money(plan.notional)}, залог ${money(plan.margin)}`),
+      h("div", { className: "facts" }, fact("Если сработает стоп", money(-plan.loss), "loss"),
+        plan.profit !== null && fact("Если дойдёт до цели", money(plan.profit, true), tone(plan.profit))));
+    put($("plan-result"), h("dl", {},
+      plan.ratio > 0 && line("Прибыль к риску", `${ru(plan.ratio, { maximumFractionDigits: 2 })} к 1`),
+      plan.requiredWinRate !== null && line("Чтобы выйти в ноль, удачных сделок", `от ${percent(plan.requiredWinRate, 0)}`),
+      line("Комиссии и проскальзывание на стопе", money(plan.costs)),
+      line("Безубыток", price(plan.breakEven)),
+      funding[symbol] && line("Funding сейчас", percent(funding[symbol].rate, 4)),
       line("Ликвидация, примерно", plan.liquidation === null ? "нет при плече 1x" : price(plan.liquidation))),
-    ...plan.warnings.map((text) => h("p", { className: "message" }, text)),
-    !rules[symbol] && h("p", { className: "message" }, "Правила биржи не загрузились, поэтому количество не округлено."),
-    h("div", { className: "actions" }, h("button", { id: "open", className: "main", type: "button", disabled: !ready, onclick: (event) => openPosition(event.currentTarget) }, "Открыть на учебном счёте")),
-    !ready && h("p", { className: "soft" }, live ? "Жду свежую цену Binance." : "Учебный счёт открывает сделки только по текущей цене."));
-  if (focused) $("open").focus();
+    plan.warnings.map((text) => h("p", { className: "message" }, text)),
+    !rules[symbol] && h("p", { className: "message" }, "Правила биржи не загрузились, поэтому количество не округлено."));
+  }
+  renderChart(input, plan);
+}
+
+/* ---------- Графики ---------- */
+let scale = null; // перевод высоты на графике в цену; пока линию тянут, не меняется
+let dragged = null;
+function renderChart(input = planInput(), plan = $("stop").value.trim() === "" ? null : core.plan(input)) {
+  const svg = $("price-chart");
+  const width = svg.clientWidth;
+  const height = svg.clientHeight;
+  const quote = quotes[symbol];
+  const data = [...(candles[symbol] || [])];
+  if (!width) return;
+  if (data.length && quote) {
+    const middle = (quote.bid + quote.ask) / 2;
+    const last = data[data.length - 1];
+    data[data.length - 1] = { ...last, close: middle, high: Math.max(last.high, middle), low: Math.min(last.low, middle) };
+  }
+  // Пока цену набирают, в поле бывает «8» вместо «85900»: такие далёкие линии сжали бы график.
+  const near = (value) => Number.isFinite(value) && value > input.entry * 0.6 && value < input.entry * 1.4;
+  const lines = Number.isFinite(input.entry) ? [
+    { id: "stop", name: "Стоп", value: input.stop, color: "var(--loss)" },
+    { id: "target", name: "Цель", value: input.target ?? NaN, color: "var(--ink)" }].filter((item) => near(item.value)) : [];
+  const values = [...data.flatMap((candle) => [candle.high, candle.low]), ...lines.map((item) => item.value), ...(input.entry > 0 ? [input.entry] : [])];
+  $("chart-hint").textContent = !values.length ? "" : lines.some((item) => item.id === "stop")
+    ? "Свечи по часу за трое суток. Стоп и цель можно двигать прямо на графике."
+    : "Свечи по часу за трое суток. Нажми ниже цены для лонга или выше для шорта, там встанет стоп.";
+  svg.setAttribute("aria-label", `${coinName(symbol)}, цена за трое суток. ${[...(input.entry > 0 ? [`Вход ${price(input.entry)}`] : []), ...lines.map((item) => `${item.name} ${price(item.value)}`)].join(", ")}`);
+  if (!values.length) { scale = null; put(svg, shape("text", { x: 0, y: height / 2 }, "График появится, когда ответит Binance.")); return; }
+
+  if (!dragged) {
+    const top = Math.max(...values);
+    const bottom = Math.min(...values);
+    const spare = (top - bottom || top * 0.01) * 0.09;
+    scale = { top: top + spare, bottom: bottom - spare };
+  }
+  const floor = height - 24;
+  const y = (value) => (scale.top - value) / (scale.top - scale.bottom) * floor;
+  const gutter = 52; // место для цен слева
+  const plot = width * (width < 560 ? 0.6 : 0.72); // справа от свечей место для плана сделки
+  const parts = [];
+  const range = scale.top - scale.bottom;
+  const power = 10 ** Math.floor(Math.log10(range / 4));
+  const step = [1, 2, 5, 10].map((n) => n * power).find((n) => range / n <= 5);
+  for (let value = Math.ceil(scale.bottom / step) * step; value < scale.top; value += step) {
+    if (y(value) < 14) continue;
+    parts.push(shape("line", { class: "axis", x1: gutter, x2: plot, y1: y(value), y2: y(value) }),
+      shape("text", { x: 0, y: y(value) + 4 }, ru(value, { maximumFractionDigits: 2 })));
+  }
+  const slot = (plot - gutter) / Math.max(data.length, 1);
+  data.forEach((candle, i) => {
+    const x = gutter + (i + 0.5) * slot;
+    const color = candle.close >= candle.open ? "var(--ink)" : "var(--dim)";
+    const body = Math.max(1.5, Math.abs(y(candle.open) - y(candle.close)));
+    const start = new Date(candle.time);
+    if (start.getHours() === 0 && (slot * 24 > 56 || start.getDate() % 2 === 0)) parts.push(shape("text", { x, y: height - 4, "text-anchor": "middle" }, start.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })));
+    parts.push(shape("line", { x1: x, x2: x, y1: y(candle.high), y2: y(candle.low), stroke: color }),
+      shape("rect", { x: x - slot * 0.34, y: Math.min(y(candle.open), y(candle.close)), width: slot * 0.68, height: body, fill: color }));
+  });
+  if (input.entry > 0) {
+    const entryY = y(input.entry);
+    for (const item of lines) {
+      const itemY = y(item.value);
+      const right = item.id === "stop" ? core.sideSign(input.side) * (input.entry - item.value) > 0 : core.sideSign(input.side) * (item.value - input.entry) > 0;
+      if (right) parts.push(shape("rect", { x: plot, y: Math.min(entryY, itemY), width: width - plot, height: Math.abs(entryY - itemY), fill: item.color, "fill-opacity": plan?.ok ? (item.id === "stop" ? 0.32 : 0.18) : 0.1 }));
+    }
+    parts.push(shape("line", { x1: gutter, x2: width, y1: entryY, y2: entryY, stroke: "var(--ink)", "stroke-dasharray": "2 4" }));
+    // Подписи раздвигаются, если цены почти рядом.
+    const tags = [...lines, { name: "Вход", value: input.entry, color: "var(--soft)" }].sort((a, b) => b.value - a.value);
+    const at = tags.map((item) => Math.min(Math.max(y(item.value), 14), floor - 14));
+    const fixed = tags.findIndex((item) => item.name === "Вход");
+    for (let i = fixed - 1; i >= 0; i -= 1) at[i] = Math.min(at[i], at[i + 1] - 29);
+    for (let i = fixed + 1; i < tags.length; i += 1) at[i] = Math.max(at[i], at[i - 1] + 29);
+    tags.forEach((item, i) => {
+      const group = shape("g", item.id ? { class: "grip", "data-line": item.id } : {});
+      if (item.id) group.append(shape("line", { x1: gutter, x2: width, y1: y(item.value), y2: y(item.value), stroke: item.color, "stroke-width": 1.5 }),
+        shape("rect", { x: plot, y: at[i] - 22, width: width - plot, height: 44, fill: "transparent" }));
+      group.append(shape("rect", { x: plot + 6, y: at[i] - 13, width: width - plot - 6, height: 26, rx: 8, fill: item.color }),
+        shape("text", { class: "tag", x: plot + 14, y: at[i] + 5 }, item.name),
+        shape("text", { class: "tag", x: width - 8, y: at[i] + 5, "text-anchor": "end" }, price(item.value)));
+      parts.push(group);
+    });
+  }
+  put(svg, parts);
+}
+/** Цена под пальцем, округлённая до четырёх значащих цифр. */
+function priceAt(event) {
+  const box = $("price-chart").getBoundingClientRect();
+  const value = scale.top - (event.clientY - box.top) / (box.height - 24) * (scale.top - scale.bottom);
+  const step = 10 ** (Math.floor(Math.log10(value)) - 3);
+  return Number((Math.round(value / step) * step).toFixed(4));
+}
+const setLine = (name, value) => { $(name).value = String(value).replace(".", ","); renderPlan(); };
+$("price-chart").addEventListener("pointerdown", (event) => {
+  const grip = event.target.closest("[data-line]");
+  if (!grip || !scale) return;
+  dragged = grip.dataset.line;
+  event.preventDefault();
+});
+window.addEventListener("pointermove", (event) => { if (dragged) { const value = priceAt(event); if (value > 0) setLine(dragged, value); } });
+const drop = () => { if (dragged) { setTimeout(() => { dragged = null; renderChart(); }); } };
+window.addEventListener("pointerup", drop);
+window.addEventListener("pointercancel", drop);
+$("price-chart").addEventListener("click", (event) => {
+  const { entry, side, stop } = planInput();
+  if (dragged || !scale || !(entry > 0)) return;
+  const value = priceAt(event);
+  if (!(value > 0) || value === entry) return;
+  const below = value < entry;
+  if (!Number.isFinite(stop)) document.querySelector(`input[name=side][value=${below ? "long" : "short"}]`).checked = true;
+  setLine(!Number.isFinite(stop) || below === (side === "long") ? "stop" : "target", value);
+});
+/** Баланс учебного счёта после каждой сделки. */
+function renderBalance(trades) {
+  const svg = $("balance-chart");
+  const width = svg.clientWidth;
+  const height = svg.clientHeight;
+  if (!width) return;
+  const points = [state.startBalance];
+  for (const trade of [...trades].sort((a, b) => a.closedAt - b.closedAt)) points.push(points[points.length - 1] + trade.net);
+  const top = Math.max(...points);
+  const bottom = Math.min(...points);
+  const spare = Math.max(top - bottom, state.startBalance * 0.01) * 0.2;
+  const y = (value) => 10 + (top + spare - value) / (top - bottom + 2 * spare) * (height - 40);
+  const x = (i) => (points.length === 1 ? 0 : i / (points.length - 1) * (width - 8));
+  const path = points.length === 1 ? `M0 ${y(points[0])}H${width}` : points.map((value, i) => `${i ? "L" : "M"}${x(i)} ${y(value)}`).join("");
+  svg.setAttribute("aria-label", `Баланс: начало ${money(points[0])}, сейчас ${money(points[points.length - 1])}`);
+  put(svg,
+    points.length > 1 && shape("path", { d: `${path}V${height - 24}H0Z`, fill: "var(--ink)", "fill-opacity": 0.14 }),
+    shape("line", { class: "axis", x1: 0, x2: width, y1: y(points[0]), y2: y(points[0]), "stroke-dasharray": "2 4" }),
+    shape("path", { d: path, fill: "none", stroke: "var(--ink)", "stroke-width": 3, "stroke-linejoin": "round" }),
+    points.length > 1 && shape("circle", { cx: x(points.length - 1), cy: y(points[points.length - 1]), r: 6, fill: "var(--ink)" }),
+    shape("text", { x: 0, y: height - 4 }, points.length > 1 ? `Старт ${money(points[0])}` : "Линия начнётся с первой закрытой сделки."),
+    points.length > 1 && shape("text", { x: width, y: height - 4, "text-anchor": "end" }, `Сделок: ${points.length - 1}`));
+}
+/** Столбик на каждую из последних сделок: сколько рисков она принесла или забрала. */
+function renderResults(trades) {
+  const svg = $("results-chart");
+  const width = svg.clientWidth;
+  const height = svg.clientHeight;
+  if (!width) return;
+  const inRisk = trades.length > 0 && trades.every((trade) => Number.isFinite(trade.r));
+  const shown = [...trades].sort((a, b) => a.closedAt - b.closedAt).slice(-Math.floor(width / 14));
+  const values = shown.map((trade) => (inRisk ? trade.r : trade.net));
+  svg.setAttribute("aria-label", shown.length ? `Результат последних сделок: ${values.map((value) => value.toFixed(1)).join(", ")}` : "Сделок пока нет");
+  if (!shown.length) {
+    put(svg, shape("line", { class: "axis", x1: 0, x2: width, y1: height / 2, y2: height / 2 }), shape("text", { x: 0, y: height / 2 - 10 }, "Здесь будет столбик на каждую сделку."));
+    return;
+  }
+  const top = Math.max(0, ...values);
+  const bottom = Math.min(0, ...values);
+  const y = (value) => 22 + (top - value) / (top - bottom || 1) * (height - 70);
+  const slot = Math.min(width / shown.length, 72);
+  const label = (value) => ru(value, { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: "exceptZero" });
+  put(svg, shown.flatMap((trade, i) => {
+    const value = values[i];
+    const x = width - (shown.length - i) * slot;
+    return [
+      shape("rect", { x: x + slot * 0.12, y: Math.min(y(value), y(0)), width: slot * 0.76, height: Math.max(2, Math.abs(y(value) - y(0))), rx: Math.min(4, slot / 6), fill: value >= 0 ? "var(--ink)" : "var(--loss)" }),
+      ...(slot > 34 ? [shape("text", { x: x + slot / 2, y: value >= 0 ? y(value) - 7 : y(value) + 17, "text-anchor": "middle" }, label(value))] : []),
+    ];
+  }), shape("line", { class: "axis", x1: 0, x2: width, y1: y(0), y2: y(0) }),
+  shape("text", { x: width, y: height - 4, "text-anchor": "end" }, inRisk ? "В рисках: −1 значит потерян весь риск" : "Результат сделок, USDT"));
 }
 
 /* ---------- Остальные экраны ---------- */
@@ -458,36 +682,39 @@ function renderCoins() {
   $("coins").replaceChildren(...COINS.map((name) => {
     const rate = funding[name];
     const focused = document.activeElement?.dataset?.coin === name;
-    const node = h("button", { className: "coin", ariaPressed: String(name === symbol), onclick: () => { if (name !== symbol) { symbol = name; $("stop").value = ""; $("target").value = ""; if (!$("live").checked) $("entry").value = ""; render(); } } },
-      h("b", {}, coinName(name)), h("span", { className: "num" }, quotes[name] ? price((quotes[name].bid + quotes[name].ask) / 2) : "нет цены"),
+    const node = h("button", { className: "coin", ariaPressed: String(name === symbol), onclick: () => { if (name !== symbol) { symbol = name; $("stop").value = ""; $("target").value = ""; if (!$("live").checked) $("entry").value = ""; render(); refreshChart(); } } },
+      h("b", {}, coinName(name)), h("span", { className: "price" }, quotes[name] ? price((quotes[name].bid + quotes[name].ask) / 2) : "нет цены"),
       h("span", { className: "soft" }, rate ? `funding ${percent(rate.rate, 4)}` : "funding: нет данных"));
     node.dataset.coin = name;
     if (focused) queueMicrotask(() => node.focus());
     return node;
   }));
   const live = COINS.filter(isLive);
-  $("feed").textContent = storageProblem || (live.length === COINS.length ? "Цены фьючерсов Binance, обновляются каждые 5 секунд"
+  $("feed").textContent = storageProblem || (live.length === COINS.length ? "Живые цены Binance"
     : live.length ? "Часть цен не обновляется" : Object.keys(quotes).length ? "Нет связи с Binance, цены устарели" : "Нет связи с Binance");
+  $("feed").classList.toggle("live", !storageProblem && live.length === COINS.length);
 }
 function renderPaper() {
   const result = core.stats(paperTrades(), state.startBalance);
   const open = state.positions.map(openResult);
   const known = open.every((value) => value !== null);
   const floating = known ? open.reduce((sum, value) => sum + value, 0) : null;
-  $("paper-totals").replaceChildren(
-    total("Баланс", money(result.balance)),
-    total("С открытыми позициями", known ? money(result.balance + floating) : "нет цены"),
-    total("Свободно для залога", money(free())),
-    total("Результат за всё время", money(result.net, true), tone(result.net)));
+  put($("paper-totals"),
+    h("p", { className: "soft" }, "Баланс"), lead(money(result.balance)),
+    h("div", { className: "facts" },
+      fact("За всё время", money(result.net, true), tone(result.net)),
+      state.positions.length > 0 && fact("Если закрыть всё", known ? money(result.balance + floating) : "нет цены"),
+      fact("Свободно для залога", money(free()))));
+  renderBalance(paperTrades());
   const stale = state.positions.some((position) => !isLive(position.symbol));
   if ($("positions").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
   $("positions").replaceChildren(...(state.positions.length ? [
     stale && h("p", { className: "message" }, "Нет свежих цен. Стоп и цель проверю по истории, когда связь вернётся."),
     ...state.positions.map((position, i) => h("article", { className: "trade" },
-      h("div", { className: "row" }, h("h3", {}, `${coinName(position.symbol)}, ${position.side === "long" ? "лонг" : "шорт"}`),
-        h("span", { className: open[i] === null ? "num" : tone(open[i]) }, open[i] === null ? "нет цены" : money(open[i], true))),
-      h("p", { className: "soft num" }, `${amount(position.quantity)} по ${price(position.entryFill)} · стоп ${price(position.stop)}${position.target === null ? "" : ` · цель ${price(position.target)}`}`),
-      h("p", { className: "soft" }, `Открыта ${when(position.openedAt)}. Сумма выше без funding, он добавится при закрытии.`),
+      h("div", {}, h("h3", {}, `${coinName(position.symbol)}, ${position.side === "long" ? "лонг" : "шорт"}`),
+        h("p", { className: `result ${open[i] === null ? "" : tone(open[i])}` }, open[i] === null ? "нет цены" : money(open[i], true)),
+        h("p", { className: "soft" }, `${amount(position.quantity)} по ${price(position.entryFill)}, стоп ${price(position.stop)}${position.target === null ? "" : `, цель ${price(position.target)}`}`),
+        h("p", { className: "soft" }, `Открыта ${when(position.openedAt)}. Funding добавится при закрытии.`)),
       noteField(position, "positions", "Почему открываешь"),
       h("div", { className: "actions" }, h("button", { disabled: !isLive(position.symbol), onclick: (event) => closeNow(position, event.currentTarget) }, "Закрыть по текущей цене"))))].filter(Boolean)
     : [h("p", { className: "soft" }, "Позиций нет. Посчитай сделку на первой вкладке и открой её здесь без настоящих денег.")]));
@@ -509,13 +736,16 @@ function renderJournal() {
   const source = $("source").value;
   const list = state.trades.filter((trade) => trade.source === source);
   const result = core.stats(list, state.startBalance);
-  $("journal-totals").replaceChildren(
-    total("Сделок", String(result.count)), total("Итог после расходов", money(result.net, true), tone(result.net)),
-    total("Комиссии и funding", money(result.fees + result.funding)),
-    total("Удачных", result.winRate === null ? "нет сделок" : percent(result.winRate, 0)),
-    total("Средний результат, в рисках", result.averageR === null ? "нет данных" : `${result.averageR.toLocaleString("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" })} R`),
-    total("Убытков подряд, максимум", String(result.worstStreak)),
-    ...(source === "paper" ? [total("Самая большая просадка", percent(result.maxDrawdown))] : []));
+  put($("journal-totals"),
+    h("p", { className: "soft" }, "Итог после расходов"),
+    lead(money(result.net, true), tone(result.net)),
+    h("div", { className: "facts" },
+      fact("Сделок", String(result.count)), result.winRate !== null && fact("Удачных", percent(result.winRate, 0)),
+      result.averageR !== null && fact("В среднем", `${ru(result.averageR, { maximumFractionDigits: 2, signDisplay: "exceptZero" })} риска`),
+      result.count > 0 && fact("Убытков подряд", String(result.worstStreak)),
+      source === "paper" && result.count > 0 && fact("Просадка", percent(result.maxDrawdown)),
+      result.count > 0 && fact("Комиссии и funding", money(result.fees + result.funding))));
+  renderResults(list);
   $("sample-note").hidden = result.count === 0 || result.count >= 100;
   $("sample-note").textContent = "Сделок пока мало (меньше 100), чтобы отличить умение от везения.";
   if ($("trades").contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
@@ -531,15 +761,14 @@ function tradeCard(trade) {
     else { remove.dataset.sure = "1"; remove.textContent = "Точно удалить?"; }
   } }, "Удалить");
   return h("article", { className: "trade" },
-    h("div", { className: "row" }, h("h3", {}, `${coinName(trade.symbol)}, ${trade.side === "long" ? "лонг" : "шорт"}: ${reason}`),
-      h("span", { className: tone(trade.net) }, `${money(trade.net, true)}${Number.isFinite(trade.r) ? ` · ${trade.r.toLocaleString("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" })} R` : ""}`)),
-    h("p", { className: "soft num" }, `${amount(trade.quantity)}: ${price(trade.entryFill)} → ${price(trade.exitFill)} · расходы ${money(trade.fees + trade.funding)}`),
-    h("p", { className: "soft" }, `Закрыта ${when(trade.closedAt)}`),
-    trade.ambiguous && h("p", { className: "soft" }, "В одной свече были и стоп, и цель. Порядок неизвестен, поэтому засчитан стоп."),
+    h("div", {}, h("h3", {}, `${coinName(trade.symbol)}, ${trade.side === "long" ? "лонг" : "шорт"}: ${reason}`),
+      h("p", { className: `result ${tone(trade.net)}` }, `${money(trade.net, true)}${Number.isFinite(trade.r) ? `, ${ru(trade.r, { maximumFractionDigits: 2, signDisplay: "exceptZero" })} риска` : ""}`),
+      h("p", { className: "soft" }, `${when(trade.closedAt)}. ${amount(trade.quantity)} по ${price(trade.entryFill)}, выход ${price(trade.exitFill)}, расходы ${money(trade.fees + trade.funding)}`),
+      trade.ambiguous && h("p", { className: "soft" }, "В одной свече были и стоп, и цель. Порядок неизвестен, поэтому засчитан стоп.")),
     noteField(trade, "trades", "Что понял из этой сделки"),
     h("div", { className: "actions" },
-      h("button", { ariaPressed: String(trade.followed === true), className: trade.followed === true ? "main" : "", onclick: () => setFollowed(true) }, "По плану"),
-      h("button", { ariaPressed: String(trade.followed === false), className: trade.followed === false ? "main" : "", onclick: () => setFollowed(false) }, "Не по плану"),
+      h("button", { ariaPressed: String(trade.followed === true), onclick: () => setFollowed(true) }, "По плану"),
+      h("button", { ariaPressed: String(trade.followed === false), onclick: () => setFollowed(false) }, "Не по плану"),
       trade.source === "manual" && remove));
 }
 function render() { renderCoins(); renderPlan(); renderPaper(); renderJournal(); }
@@ -552,6 +781,7 @@ function show(name) {
     $(`tab-${view}`).setAttribute("aria-selected", String(view === name));
     $(`tab-${view}`).tabIndex = view === name ? 0 : -1;
   }
+  render(); // графики узнают свою ширину, только когда видны
 }
 views.forEach((view, i) => {
   $(`tab-${view}`).addEventListener("click", () => show(view));
@@ -564,6 +794,7 @@ views.forEach((view, i) => {
 });
 $("plan-form").addEventListener("input", () => { $("entry").disabled = $("live").checked; renderPlan(); });
 $("plan-form").addEventListener("submit", (event) => event.preventDefault());
+$("open").addEventListener("click", openPosition);
 $("source").addEventListener("change", renderJournal);
 function fillSettings() {
   $("fee").value = state.settings.feePercent; $("slippage").value = state.settings.slippagePercent; $("start").value = state.startBalance;
@@ -625,6 +856,11 @@ fillSettings();
 render();
 tick();
 setInterval(tick, 5000);
+let drawnWidth = innerWidth;
+window.addEventListener("resize", () => { if (innerWidth !== drawnWidth) { drawnWidth = innerWidth; render(); } });
+const refreshChart = () => loadChart().catch(() => {});
+refreshChart();
+setInterval(() => { if (!document.hidden) refreshChart(); }, 60000);
 const refreshFunding = () => loadFunding().catch(() => {}).finally(renderCoins);
 refreshFunding();
 setInterval(refreshFunding, 5 * 60000);
