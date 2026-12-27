@@ -25,5 +25,5 @@ api/
 public/*
 !public/index.html
 !public/assistant-core.js
-!public/fonts/
+!public/fonts
 !public/fonts/*
