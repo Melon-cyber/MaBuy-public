@@ -526,7 +526,7 @@ for pdir in ["public", "/root/mabuy2/public"]:
 @app.get("/mainvest", response_class=FileResponse)
 async def serve_assistant_page():
     """Serves the MaBuy assistant: risk calculator, paper account and trade journal."""
-    return FileResponse(os.path.join("public", "assistant.html"))
+    return FileResponse(os.path.join("public", "index.html"))
 
 @app.get("/assistant-core.js", response_class=FileResponse)
 async def serve_assistant_core():
